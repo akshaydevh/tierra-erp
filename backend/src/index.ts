@@ -19,6 +19,7 @@ import { requeueTaskNotices } from './tasks/notify'
 import { HttpEvolution } from './whatsapp/evolution'
 import { createFileStore, fileStoreWarning } from './files/store'
 import { startErpnext } from './erp/erpnext'
+import { savePeelingRows } from './peeling/ingest'
 
 type Database = PostgresJsDatabase<typeof schema>
 
@@ -72,6 +73,9 @@ async function main() {
     secureCookie: env.production,
     defaultCountryCode: env.defaultCountryCode,
     erpnext,
+    peeling: env.peelingIngestKey
+      ? { key: env.peelingIngestKey, save: (source, rows) => savePeelingRows(sql, source, rows) }
+      : null,
     vision: env.openaiApiKey
       ? { model: env.openaiVisionModel, checkHairnet: (image, signal) => checkHairnet(image, env, signal) }
       : null,

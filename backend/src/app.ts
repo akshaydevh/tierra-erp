@@ -86,6 +86,7 @@ import { addMonths, lastDayOf } from './domain/months'
 import { dmAddress } from './agent/send'
 import { normalizePhone } from './whatsapp/people'
 import { HairnetCheckError, type HairnetCheck } from './vision/hairnet'
+import { peelingRoutes, type PeelingIngest } from './peeling/ingest'
 
 export type AppDeps = AgentDeps & {
   webhookSecret: string
@@ -95,6 +96,8 @@ export type AppDeps = AgentDeps & {
   /** Country code for a 10-digit mobile number typed without one. Defaults to 91. */
   defaultCountryCode?: string
   /** The computer-vision demo (a hairnet check on one webcam frame). Null or absent without OPENAI_API_KEY. */
+  /** Receives weighments from the factory reader. Null or absent without PEELING_INGEST_KEY. */
+  peeling?: PeelingIngest | null
   vision?: { model: string; checkHairnet: (image: Buffer, signal?: AbortSignal) => Promise<HairnetCheck> } | null
 }
 
@@ -1473,6 +1476,8 @@ export function createApp(deps: AppDeps) {
       throw error
     }
   })
+
+  app.route('/ingest/peeling', peelingRoutes(deps.peeling))
 
   const webhookLimit = bodyLimit({
     maxSize: WEBHOOK_BODY_LIMIT,

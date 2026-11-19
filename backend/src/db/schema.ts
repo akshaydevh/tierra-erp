@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm'
 import {
+  bigint,
   boolean,
   check,
   customType,
@@ -42,6 +43,28 @@ export const jobRoles = pgTable(
   (table) => [
     check('job_roles_access_role_check', sql`${table.accessRole} in ('manager', 'office')`),
     uniqueIndex('job_roles_name_unique').on(sql`lower(${table.name})`),
+  ],
+)
+
+/** Weighments from the peeling-area weighing PC, posted by the factory reader. raw: the source row as sent. */
+export const peelingWeighments = pgTable(
+  'peeling_weighments',
+  {
+    source: text('source').notNull(),
+    sNo: bigint('s_no', { mode: 'number' }).notNull(),
+    ticketNo: text('ticket_no'),
+    weighedAt: timestamp('weighed_at', { withTimezone: true }).notNull(),
+    cardNo: text('card_no'),
+    product: text('product'),
+    netKg: numeric('net_kg'),
+    grossKg: numeric('gross_kg'),
+    tareKg: numeric('tare_kg'),
+    raw: jsonb('raw').notNull(),
+    receivedAt: timestamp('received_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({ name: 'peeling_weighments_pk', columns: [table.source, table.sNo] }),
+    index('peeling_weighments_weighed_at_idx').on(table.weighedAt),
   ],
 )
 

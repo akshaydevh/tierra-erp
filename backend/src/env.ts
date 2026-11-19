@@ -42,6 +42,8 @@ export type Env = {
   openaiAgentReasoningEffort: ReasoningEffort
   /** TypeSafe classifies unclear admin replies to a pending sales order. Empty: the OpenAI model does it. */
   typesafeApiKey: string
+  /** Shared key the factory reader sends with peeling weighments. Empty: /ingest/peeling answers 503. */
+  peelingIngestKey: string
   production: boolean
   /** SEED_DEMO=1 loads the demo users, customers and stock into an empty database. */
   seedDemo: boolean
@@ -96,6 +98,11 @@ function erpnextFrom(): ErpnextEnv | null {
   }
 }
 
+function peelingKeyFrom(value: string | undefined): string {
+  if (value && value.length < 32) throw new Error('PEELING_INGEST_KEY must be at least 32 characters')
+  return value ?? ''
+}
+
 function botModeFrom(value: string | undefined): BotMode {
   if (!value || value === 'personal') return 'personal'
   if (value === 'dedicated') return 'dedicated'
@@ -122,6 +129,7 @@ export function loadEnv(): Env {
     openaiReasoningEffort: asReasoningEffort(process.env.OPENAI_REASONING_EFFORT, 'low'),
     openaiAgentReasoningEffort: asReasoningEffort(process.env.OPENAI_AGENT_REASONING_EFFORT, 'low'),
     typesafeApiKey: process.env.TYPESAFE_API_KEY ?? '',
+    peelingIngestKey: peelingKeyFrom(process.env.PEELING_INGEST_KEY),
     production,
     seedDemo: process.env.SEED_DEMO === '1',
     seedPassword: process.env.SEED_PASSWORD || (production ? null : DEV_PASSWORD),
