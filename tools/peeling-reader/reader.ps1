@@ -1,4 +1,4 @@
-# Tierra peeling reader. Runs every minute from a scheduled task.
+# Tierra peeling reader. Runs every 5 minutes from a scheduled task.
 # Reads new weighments from the weighing database (SELECT only) and posts them to the Tierra backend.
 # Settings: config.json. Secrets: secrets.bin (written by install.ps1). Position: state.json. Log: reader.log.
 $ErrorActionPreference = 'Stop'

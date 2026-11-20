@@ -1,6 +1,6 @@
 # Peeling reader
 
-Sends new weighments from the peeling-area weighing PC to the Tierra backend, once a minute.
+Sends new weighments from the peeling-area weighing PC to the Tierra backend, every 5 minutes.
 
 - Runs on the factory file server `SERVER` as a Windows scheduled task (`TierraPeelingReader`, SYSTEM account).
 - Reads `T_Trans_Final` in database `RL_RDWB` on `192.168.1.61` with the read-only login `tierra_ro`. SELECT only.

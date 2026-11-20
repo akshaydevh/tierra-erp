@@ -1,10 +1,12 @@
 # Installs the Tierra peeling reader on this machine. Run once, in PowerShell opened "as administrator":
 #   powershell -ExecutionPolicy Bypass -File install.ps1
+# The backend address is fixed at the top of this file.
 # It asks for the database password and the backend key (typed hidden, never shown or logged),
-# copies the reader to C:\ProgramData\TierraPeeling, and adds a scheduled task that runs it every minute.
+# copies the reader to C:\ProgramData\TierraPeeling, and adds a scheduled task that runs it every 5 minutes.
 # To remove everything: uninstall.ps1
 param(
-    [string]$BackendUrl,
+    # The Tierra backend. Change this one line if the address ever changes.
+    [string]$BackendUrl = 'https://backend-production-b776d.up.railway.app',
     [string]$SqlServer = '192.168.1.61,1433',
     [string]$Database = 'RL_RDWB',
     [string]$SqlUser = 'tierra_ro'
@@ -23,7 +25,7 @@ function Reveal([Security.SecureString]$s) {
     try { return [Runtime.InteropServices.Marshal]::PtrToStringBSTR($p) } finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($p) }
 }
 
-if (-not $BackendUrl) { $BackendUrl = Read-Host 'Backend address (for example https://your-app.up.railway.app)' }
+if ($BackendUrl -like '*PUT-BACKEND-ADDRESS-HERE*') { throw 'Set the backend address at the top of install.ps1 first.' }
 $BackendUrl = $BackendUrl.TrimEnd('/')
 if ($BackendUrl -notlike 'https://*') { throw 'The backend address must start with https://' }
 if ($BackendUrl -notlike '*/ingest/peeling') { $BackendUrl = "$BackendUrl/ingest/peeling" }
@@ -66,10 +68,10 @@ $sealed = [Security.Cryptography.ProtectedData]::Protect([Text.Encoding]::UTF8.G
 [IO.File]::WriteAllBytes((Join-Path $target 'secrets.bin'), $sealed)
 
 $run = "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $target\reader.ps1"
-& schtasks /Create /TN $task /SC MINUTE /MO 1 /RU SYSTEM /RL HIGHEST /TR $run /F | Out-Null
+& schtasks /Create /TN $task /SC MINUTE /MO 5 /RU SYSTEM /RL HIGHEST /TR $run /F | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Could not create the scheduled task.' }
 & schtasks /Run /TN $task | Out-Null
 
 Start-Sleep -Seconds 8
-Write-Host "Installed in $target. The task '$task' runs every minute. Log so far:"
-if (Test-Path "$target\reader.log") { Get-Content "$target\reader.log" -Tail 5 } else { Write-Host '  (no log yet; look again in a minute)' }
+Write-Host "Installed in $target. The task '$task' runs every 5 minutes. Log so far:"
+if (Test-Path "$target\reader.log") { Get-Content "$target\reader.log" -Tail 5 } else { Write-Host '  (no log yet; look again in 5 minutes)' }
