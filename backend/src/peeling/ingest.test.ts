@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { peelingRoutes, type PeelingRow } from './ingest'
+import { peelingRoutes, type PeelingRow, type PeelingStatus } from './ingest'
 
 const row = {
   sNo: 477401,
@@ -15,14 +15,19 @@ const row = {
 
 function setup() {
   const saved: Array<{ source: string; rows: PeelingRow[] }> = []
-  const app = peelingRoutes({ key: 'k-secret', save: async (source, rows) => void saved.push({ source, rows }) })
+  const statuses: Array<{ source: string; status: PeelingStatus }> = []
+  const app = peelingRoutes({
+    key: 'k-secret',
+    save: async (source, rows) => void saved.push({ source, rows }),
+    saveStatus: async (source, status) => void statuses.push({ source, status }),
+  })
   const post = (body: unknown, key?: string) =>
     app.request('/', {
       method: 'POST',
       headers: { 'content-type': 'application/json', ...(key ? { 'x-ingest-key': key } : {}) },
       body: JSON.stringify(body),
     })
-  return { saved, post }
+  return { saved, statuses, post }
 }
 
 describe('peeling ingest', () => {
@@ -54,6 +59,22 @@ describe('peeling ingest', () => {
     const res = await post({ source: 'peeling-area', rows: [] }, 'k-secret')
     expect(await res.json()).toEqual({ accepted: 0, lastSNo: 0 })
     expect(saved).toHaveLength(0)
+  })
+
+  it('records the reader status sent without rows while the weighing PC is off', async () => {
+    const { saved, statuses, post } = setup()
+    const status = { pc: 'off', since: '2026-11-23T18:05:00+05:30', liveSNo: 480000, historySNo: 12000, historyDone: false, error: null }
+    const res = await post({ source: 'peeling-area', rows: [], status }, 'k-secret')
+    expect(res.status).toBe(200)
+    expect(saved).toHaveLength(0)
+    expect(statuses).toEqual([{ source: 'peeling-area', status }])
+  })
+
+  it('rejects a status with an unknown PC state and records nothing', async () => {
+    const { statuses, post } = setup()
+    const status = { pc: 'asleep', since: '2026-11-23T18:05:00+05:30', liveSNo: 1, historySNo: 0, historyDone: false }
+    expect((await post({ source: 'peeling-area', rows: [], status }, 'k-secret')).status).toBe(400)
+    expect(statuses).toHaveLength(0)
   })
 
   it('answers 503 when no key is configured', async () => {

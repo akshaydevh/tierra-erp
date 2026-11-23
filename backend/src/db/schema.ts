@@ -68,6 +68,22 @@ export const peelingWeighments = pgTable(
   ],
 )
 
+/** The peeling reader's last report about itself: weighing PC on or off, how far it has sent, its last error. */
+export const peelingReaders = pgTable(
+  'peeling_readers',
+  {
+    source: text('source').primaryKey(),
+    pcState: text('pc_state').notNull(),
+    pcSince: timestamp('pc_since', { withTimezone: true }).notNull(),
+    liveSNo: bigint('live_s_no', { mode: 'number' }).notNull(),
+    historySNo: bigint('history_s_no', { mode: 'number' }).notNull(),
+    historyDone: boolean('history_done').notNull(),
+    lastError: text('last_error'),
+    lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [check('peeling_readers_pc_state_check', sql`${table.pcState} in ('on', 'off')`)],
+)
+
 export const users = pgTable(
   'users',
   {

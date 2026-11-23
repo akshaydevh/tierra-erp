@@ -19,7 +19,7 @@ import { requeueTaskNotices } from './tasks/notify'
 import { HttpEvolution } from './whatsapp/evolution'
 import { createFileStore, fileStoreWarning } from './files/store'
 import { startErpnext } from './erp/erpnext'
-import { savePeelingRows } from './peeling/ingest'
+import { savePeelingRows, savePeelingStatus } from './peeling/ingest'
 
 type Database = PostgresJsDatabase<typeof schema>
 
@@ -74,7 +74,11 @@ async function main() {
     defaultCountryCode: env.defaultCountryCode,
     erpnext,
     peeling: env.peelingIngestKey
-      ? { key: env.peelingIngestKey, save: (source, rows) => savePeelingRows(sql, source, rows) }
+      ? {
+          key: env.peelingIngestKey,
+          save: (source, rows) => savePeelingRows(sql, source, rows),
+          saveStatus: (source, status) => savePeelingStatus(sql, source, status),
+        }
       : null,
     vision: env.openaiApiKey
       ? { model: env.openaiVisionModel, checkHairnet: (image, signal) => checkHairnet(image, env, signal) }

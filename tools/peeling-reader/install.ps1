@@ -59,7 +59,7 @@ Copy-Item (Join-Path $here 'reader.ps1') $target -Force
 Copy-Item (Join-Path $here 'uninstall.ps1') $target -Force
 @{
     sqlServer = $SqlServer; database = $Database; sqlUser = $SqlUser
-    backendUrl = $BackendUrl; source = 'peeling-area'; batchSize = 200; maxBatchesPerRun = 10
+    backendUrl = $BackendUrl; source = 'peeling-area'; batchSize = 200; maxBatchesPerRun = 10; historyMinutesPerRun = 4
 } | ConvertTo-Json | Set-Content (Join-Path $target 'config.json') -Encoding UTF8
 
 Add-Type -AssemblyName System.Security

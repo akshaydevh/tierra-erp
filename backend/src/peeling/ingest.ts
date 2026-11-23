@@ -20,17 +20,30 @@ const rowSchema = z.object({
 
 export const PEELING_BATCH_LIMIT = 500
 
+/** The reader's own state, sent with every batch (and alone, with no rows, while the weighing PC is off). */
+const statusSchema = z.object({
+  pc: z.enum(['on', 'off']),
+  since: z.string().datetime({ offset: true }),
+  liveSNo: z.number().int().nonnegative(),
+  historySNo: z.number().int().nonnegative(),
+  historyDone: z.boolean(),
+  error: z.string().max(500).nullish(),
+})
+
 const batchSchema = z.object({
   source: z.string().regex(/^[a-z0-9-]{1,40}$/),
   rows: z.array(rowSchema).max(PEELING_BATCH_LIMIT),
+  status: statusSchema.optional(),
 })
 
 export type PeelingRow = z.infer<typeof rowSchema>
+export type PeelingStatus = z.infer<typeof statusSchema>
 
 export type PeelingIngest = {
   /** The reader's shared key (PEELING_INGEST_KEY). */
   key: string
   save: (source: string, rows: PeelingRow[]) => Promise<void>
+  saveStatus: (source: string, status: PeelingStatus) => Promise<void>
 }
 
 /** Mounted outside /api: the reader is a machine with a key, not a signed-in person. */
@@ -50,8 +63,9 @@ export function peelingRoutes(ingest: PeelingIngest | null | undefined) {
         const issue = parsed.error.issues[0]
         return c.json({ error: `Bad batch: ${issue?.path.join('.')} ${issue?.message}` }, 400)
       }
-      const { source, rows } = parsed.data
+      const { source, rows, status } = parsed.data
       if (rows.length) await ingest!.save(source, rows)
+      if (status) await ingest!.saveStatus(source, status)
       return c.json({ accepted: rows.length, lastSNo: rows.reduce((max, row) => Math.max(max, row.sNo), 0) })
     },
   )
@@ -78,4 +92,22 @@ export async function savePeelingRows(sql: postgres.Sql, source: string, rows: P
       ticket_no = excluded.ticket_no, weighed_at = excluded.weighed_at, card_no = excluded.card_no,
       product = excluded.product, net_kg = excluded.net_kg, gross_kg = excluded.gross_kg,
       tare_kg = excluded.tare_kg, raw = excluded.raw`
+}
+
+export async function savePeelingStatus(sql: postgres.Sql, source: string, status: PeelingStatus): Promise<void> {
+  const row = {
+    source,
+    pc_state: status.pc,
+    pc_since: status.since,
+    live_s_no: status.liveSNo,
+    history_s_no: status.historySNo,
+    history_done: status.historyDone,
+    last_error: status.error ?? null,
+  }
+  await sql`
+    insert into peeling_readers ${sql(row)}
+    on conflict (source) do update set
+      pc_state = excluded.pc_state, pc_since = excluded.pc_since, live_s_no = excluded.live_s_no,
+      history_s_no = excluded.history_s_no, history_done = excluded.history_done,
+      last_error = excluded.last_error, last_seen_at = now()`
 }
