@@ -72,19 +72,23 @@ export function peelingRoutes(ingest: PeelingIngest | null | undefined) {
   return app
 }
 
+/** Postgres refuses a zero byte in text and in jsonb; old weighing data may carry one. */
+const clean = (value: string | null | undefined): string | null => (value == null ? null : value.replaceAll('\u0000', ''))
+
 /** A row sent again replaces the earlier copy, so a retry after a lost reply is harmless. */
 export async function savePeelingRows(sql: postgres.Sql, source: string, rows: PeelingRow[]): Promise<void> {
   const values = rows.map((row) => ({
     source,
     s_no: row.sNo,
-    ticket_no: row.ticketNo ?? null,
+    ticket_no: clean(row.ticketNo),
     weighed_at: row.weighedAt,
-    card_no: row.cardNo ?? null,
-    product: row.product ?? null,
+    card_no: clean(row.cardNo),
+    product: clean(row.product),
     net_kg: row.netKg ?? null,
     gross_kg: row.grossKg ?? null,
     tare_kg: row.tareKg ?? null,
-    raw: sql.json(row.raw),
+    // As text: Postgres turns it into jsonb for the column. (sql.json() is refused inside a multi-row insert.)
+    raw: JSON.stringify(row.raw).replaceAll('\\u0000', ''),
   }))
   await sql`
     insert into peeling_weighments ${sql(values)}

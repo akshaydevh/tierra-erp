@@ -18,7 +18,10 @@ $started = Get-Date
 
 $PC_WAITS = @(5, 10, 15)        # minutes between attempts while the weighing PC or the backend does not answer
 $AUTH_WAIT = 60                 # minutes after a refused password or key: only a person can fix that
-$HISTORY_BATCH = 300
+$HISTORY_BATCH = 500
+# The weighing software's own running number for a weighment. (S_No is empty on every row; Serial_No is a
+# 17-digit timestamp, too long to travel as a number.) The backend stores it as s_no.
+$CURSOR = 'RecS_no'
 
 function Log([string]$text) {
     if ((Test-Path $logFile) -and ((Get-Item $logFile).Length -gt 1MB)) {
@@ -46,12 +49,16 @@ function Stamp([datetime]$value) { return $value.ToString('yyyy-MM-ddTHH:mm:ss')
 function LoadState {
     $s = @{
         lastSNo = $null; historySNo = 0; historyCeiling = $null; historyDone = $false
-        pcState = 'on'; pcSince = (Get-Date).ToString('s')
+        cursor = $null; pcState = 'on'; pcSince = (Get-Date).ToString('s')
         failures = 0; nextTryAt = $null; lastProblem = $null
     }
     if (Test-Path $stateFile) {
         $saved = Get-Content $stateFile -Raw | ConvertFrom-Json
         foreach ($p in $saved.PSObject.Properties) { $s[$p.Name] = $p.Value }
+    }
+    # A place saved against a different numbering column means nothing now: start over.
+    if ($s.cursor -ne $CURSOR) {
+        $s.cursor = $CURSOR; $s.lastSNo = $null; $s.historySNo = 0; $s.historyCeiling = $null; $s.historyDone = $false
     }
     return $s
 }
@@ -102,7 +109,7 @@ function Send($rows, [string]$problem) {
 function ReadRows($conn, [long]$after, [long]$upTo, [int]$count) {
     $cmd = $conn.CreateCommand()
     $cmd.CommandTimeout = 60
-    $cmd.CommandText = 'SELECT TOP (@n) * FROM T_Trans_Final WHERE S_No > @after AND S_No <= @upTo ORDER BY S_No'
+    $cmd.CommandText = "SELECT TOP (@n) * FROM T_Trans_Final WHERE $CURSOR > @after AND $CURSOR <= @upTo ORDER BY $CURSOR"
     [void]$cmd.Parameters.AddWithValue('@n', $count)
     [void]$cmd.Parameters.AddWithValue('@after', $after)
     [void]$cmd.Parameters.AddWithValue('@upTo', $upTo)
@@ -120,6 +127,7 @@ function ReadRows($conn, [long]$after, [long]$upTo, [int]$count) {
             if ($v -is [DBNull]) { continue }
             if ($v -is [datetime]) { $raw[$name] = Stamp $v }
             elseif ($v -is [string]) { if ($v.Trim() -ne '') { $raw[$name] = $v.Trim() } }
+            elseif ($v -is [decimal] -and [Math]::Abs($v) -ge 9000000000000000) { $raw[$name] = $v.ToString() }   # too long for a JSON number
             elseif ($v -is [decimal] -or $v -is [double] -or $v -is [single]) { if ([double]$v -ne 0) { $raw[$name] = [double]$v } }
             elseif ($v -is [int] -or $v -is [long] -or $v -is [int16] -or $v -is [byte]) { if ($v -ne 0) { $raw[$name] = [long]$v } }
             elseif ($v -is [bool]) { $raw[$name] = $v }
@@ -131,7 +139,7 @@ function ReadRows($conn, [long]$after, [long]$upTo, [int]$count) {
         $product = Text $r['Entry_Product_Name']
         if (-not $product) { $product = Text $r['Product_Code'] }
         [void]$rows.Add(@{
-            sNo       = [long]$r['S_No']
+            sNo       = [long]$r[$CURSOR]
             ticketNo  = Text $r['Ticket_no']
             weighedAt = Stamp ([datetime]$when)
             cardNo    = Text $r['Card_No']
@@ -205,9 +213,9 @@ try {
         if ($null -eq $state.lastSNo) {
             # First run: live sending starts after the newest row; everything up to it is history.
             $cmd = $conn.CreateCommand()
-            $cmd.CommandText = 'SELECT ISNULL(MAX(S_No), 0) FROM T_Trans_Final'
+            $cmd.CommandText = "SELECT ISNULL(MAX($CURSOR), 0) FROM T_Trans_Final"
             $state.lastSNo = [long]$cmd.ExecuteScalar()
-            Log "first run: live from S_No $($state.lastSNo), history up to it"
+            Log "first run: live from no. $($state.lastSNo), history up to it"
         }
         if ($null -eq $state.historyCeiling) { $state.historyCeiling = [long]$state.lastSNo }
         SaveState
@@ -224,7 +232,7 @@ try {
             SaveState
             $sent += $rows.Count
         }
-        if ($sent -gt 0) { Log "sent $sent new rows, now at S_No $($state.lastSNo)" }
+        if ($sent -gt 0) { Log "sent $sent new rows, now at no. $($state.lastSNo)" }
 
         # 2. Past weighments, for as long as this run's time budget allows.
         $budget = 4
@@ -236,7 +244,7 @@ try {
             if ($rows.Count -eq 0) {
                 $state.historyDone = $true
                 SaveState
-                Log "history complete: everything up to S_No $($state.historyCeiling) has been sent"
+                Log "history complete: everything up to no. $($state.historyCeiling) has been sent"
                 break
             }
             $stage = 'backend'
@@ -246,7 +254,7 @@ try {
             $old += $rows.Count
             Start-Sleep -Milliseconds 200   # leave the weighing PC room to do its own work
         }
-        if ($old -gt 0) { Log "history: sent $old rows, at S_No $($state.historySNo) of $($state.historyCeiling)" }
+        if ($old -gt 0) { Log "history: sent $old rows, at no. $($state.historySNo) of $($state.historyCeiling)" }
 
         # 3. A run that sent nothing still reports in, so the backend knows the reader is alive.
         if ($sent -eq 0 -and $old -eq 0) { $stage = 'backend'; Send @() $null }
