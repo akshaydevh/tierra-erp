@@ -87,6 +87,7 @@ import { dmAddress } from './agent/send'
 import { normalizePhone } from './whatsapp/people'
 import { HairnetCheckError, type HairnetCheck } from './vision/hairnet'
 import { peelingRoutes, type PeelingIngest } from './peeling/ingest'
+import { peelingDay } from './queries/peeling'
 
 export type AppDeps = AgentDeps & {
   webhookSecret: string
@@ -474,6 +475,12 @@ export function createApp(deps: AppDeps) {
     const date = asked || (await importMeta(sap)).dataAsOf
     if (!date) return c.json({ error: 'SAP data not imported yet' }, 503)
     return c.json(await dispatchDay(sap, date, 'all'))
+  })
+
+  app.get('/api/peeling', async (c) => {
+    const asked = c.req.query('date')
+    if (asked && !isIsoDay(asked)) return c.json({ error: 'Use a date like 2026-07-23' }, 400)
+    return c.json(await peelingDay(sap, asked))
   })
 
   app.get('/api/dispatch/days', async (c) => {

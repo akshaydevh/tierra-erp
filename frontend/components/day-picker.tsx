@@ -13,12 +13,14 @@ export function DayPicker({
   path,
   query,
   value,
+  min,
   max,
   label,
 }: {
   path: string
   query: Query
   value: string
+  min?: string
   max?: string
   label: string
 }) {
@@ -48,6 +50,7 @@ export function DayPicker({
         name="date"
         defaultValue={value}
         key={value}
+        min={min}
         max={max}
         required
         onChange={(event) => go(event.target.value)}

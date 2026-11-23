@@ -1292,3 +1292,40 @@ export type PayrollResponse = {
     paymentsNextMonth: number
   } | null
 }
+
+// Peeling ----------------------------------------------------------------------
+
+export type PeelingKind = 'infeed' | 'waste' | 'other'
+
+export type PeelingPerson = {
+  name: string
+  cardNo: string | null
+  count: number
+  infeedKg: number
+  wasteKg: number
+  otherKg: number
+  firstAt: string | null
+  lastAt: string | null
+}
+
+/** One day at the peeling-area scale, from the weighing PC's own records. */
+export type PeelingResponse = {
+  date: string | null
+  firstDay: string | null
+  lastDay: string | null
+  count: number
+  infeedKg: number
+  wasteKg: number
+  otherKg: number
+  lastWeighedAt: string | null
+  products: Array<{ product: string; kind: PeelingKind; count: number; kg: number }>
+  people: PeelingPerson[]
+  hours: Array<{ hour: number; count: number; infeedKg: number; wasteKg: number; otherKg: number }>
+  reader: {
+    pcState: 'on' | 'off'
+    pcSince: string | null
+    lastSeenAt: string | null
+    historyDone: boolean
+    lastError: string | null
+  } | null
+}

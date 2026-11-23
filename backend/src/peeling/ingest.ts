@@ -72,26 +72,32 @@ export function peelingRoutes(ingest: PeelingIngest | null | undefined) {
   return app
 }
 
-/** Postgres refuses a zero byte in text and in jsonb; old weighing data may carry one. */
-const clean = (value: string | null | undefined): string | null => (value == null ? null : value.replaceAll('\u0000', ''))
-
-/** A row sent again replaces the earlier copy, so a retry after a lost reply is harmless. */
+/**
+ * A row sent again replaces the earlier copy, so a retry after a lost reply is harmless.
+ * The batch travels as one text value that Postgres itself reads as JSON. That keeps the stored row details
+ * (raw) a JSON object however the driver is set up: passed as a jsonb value, a string is stored as a string.
+ */
 export async function savePeelingRows(sql: postgres.Sql, source: string, rows: PeelingRow[]): Promise<void> {
   const values = rows.map((row) => ({
-    source,
     s_no: row.sNo,
-    ticket_no: clean(row.ticketNo),
+    ticket_no: row.ticketNo ?? null,
     weighed_at: row.weighedAt,
-    card_no: clean(row.cardNo),
-    product: clean(row.product),
+    card_no: row.cardNo ?? null,
+    product: row.product ?? null,
     net_kg: row.netKg ?? null,
     gross_kg: row.grossKg ?? null,
     tare_kg: row.tareKg ?? null,
-    // As text: Postgres turns it into jsonb for the column. (sql.json() is refused inside a multi-row insert.)
-    raw: JSON.stringify(row.raw).replaceAll('\\u0000', ''),
+    raw: row.raw,
   }))
+  // Postgres refuses a zero byte in text and in jsonb; old weighing data may carry one.
+  const batch = JSON.stringify(values).replaceAll('\\u0000', '')
   await sql`
-    insert into peeling_weighments ${sql(values)}
+    insert into peeling_weighments
+      (source, s_no, ticket_no, weighed_at, card_no, product, net_kg, gross_kg, tare_kg, raw)
+    select ${source}, r.s_no, r.ticket_no, r.weighed_at, r.card_no, r.product, r.net_kg, r.gross_kg, r.tare_kg, r.raw
+    from jsonb_to_recordset(${batch}::text::jsonb) as r(
+      s_no bigint, ticket_no text, weighed_at timestamptz, card_no text, product text,
+      net_kg numeric, gross_kg numeric, tare_kg numeric, raw jsonb)
     on conflict (source, s_no) do update set
       ticket_no = excluded.ticket_no, weighed_at = excluded.weighed_at, card_no = excluded.card_no,
       product = excluded.product, net_kg = excluded.net_kg, gross_kg = excluded.gross_kg,
