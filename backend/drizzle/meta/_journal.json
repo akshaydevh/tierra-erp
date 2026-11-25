@@ -141,6 +141,13 @@
       "when": 1792500000000,
       "tag": "0019_peeling_reader_status",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1792600000000,
+      "tag": "0020_peeling_categories",
+      "breakpoints": true
     }
   ]
 }

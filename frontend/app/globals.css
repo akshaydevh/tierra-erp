@@ -1185,3 +1185,18 @@ td .sub { font-weight: 400; }
 @media (prefers-reduced-motion: reduce) {
   .navprogress::before, .skel { animation: none; }
 }
+
+/* Peeling: the category editor and its tick list of people */
+.catpanel { display: flex; flex-direction: column; gap: 16px; }
+.picklist {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 4px 16px;
+  max-height: 320px;
+  overflow: auto;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.picklist label { display: flex; align-items: center; gap: 8px; min-height: 32px; font-size: 14px; cursor: pointer; }
+.picklist input { flex: none; width: 16px; height: 16px; accent-color: var(--leafink); }

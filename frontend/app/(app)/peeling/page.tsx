@@ -7,7 +7,8 @@ import { SectionHead } from '@/components/section-head'
 import { api } from '@/lib/api'
 import { addDays, day, dayTime, isIsoDay, num, time } from '@/lib/format'
 import { first, hrefFor, type SearchParams } from '@/lib/query'
-import type { PeelingPerson, PeelingResponse } from '@/lib/types'
+import type { Me, PeelingCategoriesResponse, PeelingCategoryDay, PeelingPerson, PeelingResponse } from '@/lib/types'
+import { CategoryPanel } from './category-panel'
 
 const PATH = '/peeling'
 /** The reader checks in every 5 to 15 minutes; quiet for longer than this means it has stopped. */
@@ -25,8 +26,28 @@ function wastePct(infeedKg: number, wasteKg: number): string {
 
 const KIND_LABEL: Record<Product['kind'], string> = { infeed: 'Infeed', waste: 'Peel waste', other: 'Other' }
 
-const peopleColumns: Column<PeelingPerson>[] = [
+/** Who may make and change categories; everyone sees them. */
+const CATEGORY_EDITORS = ['admin', 'manager']
+
+const categoryColumns: Column<PeelingCategoryDay>[] = [
+  { key: 'name', label: 'Category', render: (row) => (row.id ? <b>{row.name}</b> : row.name), tone: (row) => (row.id ? undefined : 'muted') },
+  { key: 'peelers', label: 'Peelers', num: true, render: (row) => num(row.peelers), sub: (row) => (row.people > row.peelers ? `${num(row.people)} weighed in all` : undefined) },
+  { key: 'infeedKg', label: 'Infeed', num: true, render: (row) => kg(row.infeedKg) },
+  { key: 'each', label: 'Infeed per peeler', num: true, render: (row) => (row.peelers > 0 ? kg(row.infeedKg / row.peelers) : '—') },
+  { key: 'wasteKg', label: 'Peel waste', num: true, render: (row) => kg(row.wasteKg) },
+  { key: 'pct', label: 'Waste %', num: true, render: (row) => wastePct(row.infeedKg, row.wasteKg) },
+  { key: 'otherKg', label: 'Other', num: true, render: (row) => kg(row.otherKg) },
+  { key: 'count', label: 'Weighments', num: true, render: (row) => num(row.count) },
+]
+
+function peopleColumns(categoryName: Map<string, string>): Column<PeelingPerson>[] {
+  const category: Column<PeelingPerson>[] =
+    categoryName.size > 0
+      ? [{ key: 'categoryId', label: 'Category', render: (row) => (row.categoryId ? (categoryName.get(row.categoryId) ?? '—') : '—'), tone: (row) => (row.categoryId ? undefined : 'muted') }]
+      : []
+  return [
   { key: 'name', label: 'Person', render: (row) => <b>{row.name}</b>, sub: (row) => (row.cardNo ? `Card ${row.cardNo}` : undefined) },
+  ...category,
   { key: 'infeedKg', label: 'Infeed', num: true, render: (row) => kg(row.infeedKg) },
   { key: 'wasteKg', label: 'Peel waste', num: true, render: (row) => kg(row.wasteKg) },
   { key: 'pct', label: 'Waste %', num: true, render: (row) => wastePct(row.infeedKg, row.wasteKg) },
@@ -34,7 +55,8 @@ const peopleColumns: Column<PeelingPerson>[] = [
   { key: 'count', label: 'Weighments', num: true, render: (row) => num(row.count) },
   { key: 'firstAt', label: 'First', num: true, render: (row) => time(row.firstAt) },
   { key: 'lastAt', label: 'Last', num: true, render: (row) => time(row.lastAt) },
-]
+  ]
+}
 
 const productColumns: Column<Product>[] = [
   { key: 'product', label: 'Product', render: (row) => <b>{row.product}</b>, sub: (row) => KIND_LABEL[row.kind] },
@@ -98,7 +120,13 @@ export default async function PeelingPage({ searchParams }: { searchParams: Sear
   const params = await searchParams
   const asked = first(params.date)
   const date = isIsoDay(asked) ? asked : undefined
-  const data = await api<PeelingResponse>(hrefFor('/api/peeling', { date }))
+  const [data, { user }, categories] = await Promise.all([
+    api<PeelingResponse>(hrefFor('/api/peeling', { date })),
+    api<{ user: Me }>('/api/auth/me'),
+    api<PeelingCategoriesResponse>('/api/peeling/categories'),
+  ])
+  const canEdit = CATEGORY_EDITORS.includes(user.role)
+  const categoryName = new Map(categories.categories.map((category) => [category.id, category.name]))
 
   if (!data.date || !data.lastDay) {
     return (
@@ -157,6 +185,28 @@ export default async function PeelingPage({ searchParams }: { searchParams: Sear
           stamp={data.lastWeighedAt ? `Last at ${time(data.lastWeighedAt)}` : 'None on this day'}
         />
       </KpiStrip>
+      {data.categories.length > 0 || canEdit ? (
+        <section className="sec" aria-labelledby="peeling-categories">
+          <SectionHead
+            id="peeling-categories"
+            title={`By category on ${day(shown)}`}
+            sub="Infeed per peeler is the category's infeed divided by its people who were given fruit that day."
+          />
+          {data.categories.length > 0 ? (
+            <DataTable
+              caption={`Weight per category on ${day(shown)}`}
+              columns={categoryColumns}
+              rows={data.categories}
+              rowKey={(row) => row.id ?? 'none'}
+            />
+          ) : (
+            <div className="card empty">
+              <p>No categories yet. Make one, for example Male and Female, and choose who is in it.</p>
+            </div>
+          )}
+          {canEdit ? <CategoryPanel initial={categories} /> : null}
+        </section>
+      ) : null}
       <section className="sec" aria-labelledby="peeling-people">
         <SectionHead
           id="peeling-people"
@@ -165,7 +215,7 @@ export default async function PeelingPage({ searchParams }: { searchParams: Sear
         />
         <DataTable
           caption={`Weight per person on ${day(shown)}`}
-          columns={peopleColumns}
+          columns={peopleColumns(categoryName)}
           rows={data.people}
           rowKey={(row) => row.name}
           empty={<p>No weighments on {day(shown)}. Try another day.</p>}

@@ -88,6 +88,15 @@ import { normalizePhone } from './whatsapp/people'
 import { HairnetCheckError, type HairnetCheck } from './vision/hairnet'
 import { peelingRoutes, type PeelingIngest } from './peeling/ingest'
 import { peelingDay } from './queries/peeling'
+import {
+  categoryNameSchema,
+  categoryUpdateSchema,
+  createCategory,
+  deleteCategory,
+  listCategories,
+  listPeopleChoices,
+  updateCategory,
+} from './peeling/categories'
 
 export type AppDeps = AgentDeps & {
   webhookSecret: string
@@ -481,6 +490,40 @@ export function createApp(deps: AppDeps) {
     const asked = c.req.query('date')
     if (asked && !isIsoDay(asked)) return c.json({ error: 'Use a date like 2026-07-23' }, 400)
     return c.json(await peelingDay(sap, asked))
+  })
+
+  /** Peeler categories (Male, Female...): everyone reads them; the admin and the manager make and change them. */
+  const CATEGORY_EDITORS: readonly Role[] = ['admin', 'manager']
+  const categoriesBody = async () => ({ categories: await listCategories(sap), people: await listPeopleChoices(sap) })
+
+  app.get('/api/peeling/categories', async (c) => c.json(await categoriesBody()))
+
+  app.post('/api/peeling/categories', async (c) => {
+    const user = await userWithRole(c, CATEGORY_EDITORS)
+    if (user instanceof Response) return user
+    const parsed = categoryNameSchema.safeParse(await c.req.json().catch(() => null))
+    if (!parsed.success) return c.json({ error: 'Give the category a name of up to 40 characters' }, 400)
+    const made = await createCategory(sap, parsed.data.name)
+    if (made === 'name_taken') return c.json({ error: `There is already a category called ${parsed.data.name}` }, 409)
+    return c.json({ category: made, ...(await categoriesBody()) }, 201)
+  })
+
+  app.put('/api/peeling/categories/:id', async (c) => {
+    const user = await userWithRole(c, CATEGORY_EDITORS)
+    if (user instanceof Response) return user
+    const parsed = categoryUpdateSchema.safeParse(await c.req.json().catch(() => null))
+    if (!parsed.success) return c.json({ error: 'Give the category a name and a list of people' }, 400)
+    const result = await updateCategory(sap, c.req.param('id'), parsed.data)
+    if (result === 'not_found') return c.json({ error: 'That category no longer exists' }, 404)
+    if (result === 'name_taken') return c.json({ error: `There is already a category called ${parsed.data.name}` }, 409)
+    return c.json(await categoriesBody())
+  })
+
+  app.delete('/api/peeling/categories/:id', async (c) => {
+    const user = await userWithRole(c, CATEGORY_EDITORS)
+    if (user instanceof Response) return user
+    if (!(await deleteCategory(sap, c.req.param('id')))) return c.json({ error: 'That category no longer exists' }, 404)
+    return c.json(await categoriesBody())
   })
 
   app.get('/api/dispatch/days', async (c) => {

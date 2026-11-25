@@ -1306,6 +1306,29 @@ export type PeelingPerson = {
   otherKg: number
   firstAt: string | null
   lastAt: string | null
+  categoryId: string | null
+}
+
+/** A group of peelers made on the Peeling page, e.g. Male or Female. */
+export type PeelingCategory = { id: string; name: string; people: string[] }
+
+export type PeelingCategoriesResponse = {
+  categories: PeelingCategory[]
+  /** Everyone who can be put in a category, with the one they are in now. */
+  people: Array<{ name: string; cardNo: string | null; categoryId: string | null }>
+}
+
+/** One category's day; id null is everyone not in a category. */
+export type PeelingCategoryDay = {
+  id: string | null
+  name: string
+  people: number
+  /** People in it who were given fruit to peel that day. */
+  peelers: number
+  count: number
+  infeedKg: number
+  wasteKg: number
+  otherKg: number
 }
 
 /** One day at the peeling-area scale, from the weighing PC's own records. */
@@ -1320,6 +1343,8 @@ export type PeelingResponse = {
   lastWeighedAt: string | null
   products: Array<{ product: string; kind: PeelingKind; count: number; kg: number }>
   people: PeelingPerson[]
+  /** Empty until someone makes a category. */
+  categories: PeelingCategoryDay[]
   hours: Array<{ hour: number; count: number; infeedKg: number; wasteKg: number; otherKg: number }>
   reader: {
     pcState: 'on' | 'off'
