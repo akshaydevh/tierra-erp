@@ -5,6 +5,7 @@ import { ensureTierraPrefix } from '../agent/send'
 import type { JobRecord, NewJob } from '../db/types'
 import { sendTaskNotice } from '../tasks/notify'
 import { runOrderJob } from '../workflows/jobs'
+import { peelingBriefTick, runPeelingJob } from '../workflows/peeling-brief'
 import { sapSyncWatch } from '../workflows/sap-sync'
 import type { ChatKind, IncomingMessage } from '../whatsapp/parse'
 
@@ -16,6 +17,8 @@ export type WorkerOptions = {
   reapMs?: number
   /** How often the worker looks for a new SAP import to catch up with (TSO links, absorbed receipts). 0: never. */
   sapSyncMs?: number
+  /** How often the worker checks whether this hour's peeling brief is due. 0: never. */
+  peelingBriefMs?: number
 }
 
 export type Worker = {
@@ -29,6 +32,7 @@ export const LEASE_MS = 10 * 60_000
 const REAP_MS = 30_000
 const PRUNE_EVERY_MS = 60 * 60_000
 const SAP_SYNC_CHECK_MS = 5 * 60_000
+const PEELING_BRIEF_CHECK_MS = 60_000
 export const KEEP_JOBS_MS = 7 * 24 * 60 * 60_000
 
 export function retryDelayMs(attempts: number): number {
@@ -80,6 +84,7 @@ export async function runJob(deps: AgentDeps, job: JobRecord): Promise<void> {
     return
   }
   if (await runOrderJob(deps, job.kind, job.payload)) return
+  if (await runPeelingJob(deps, job.kind, job.payload)) return
   throw new Error(`Unknown job kind ${job.kind}`)
 }
 
@@ -145,6 +150,15 @@ export function startWorker(deps: AgentDeps, options: WorkerOptions = {}): Worke
               return false
             })
           })(),
+        ]),
+    ...(options.peelingBriefMs === 0
+      ? []
+      : [
+          // the hourly peeling brief, while peeling is live (workflows/peeling-brief.ts)
+          repeat('peeling-brief', options.peelingBriefMs ?? PEELING_BRIEF_CHECK_MS, async () => {
+            await peelingBriefTick(deps)
+            return false
+          }),
         ]),
   ]
 

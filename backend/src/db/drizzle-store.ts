@@ -169,6 +169,7 @@ function toWaGroup(row: typeof schema.waGroups.$inferSelect): WaGroup {
     subject: row.subject,
     partyGroupId: row.partyGroupId,
     sendSo: row.sendSo,
+    processes: row.processes ?? null,
     updatedAt: row.updatedAt.toISOString(),
   }
 }
@@ -928,6 +929,7 @@ export class DrizzleStore implements Store {
     if (patch.subject !== undefined) set.subject = patch.subject
     if (patch.partyGroupId !== undefined) set.partyGroupId = patch.partyGroupId
     if (patch.sendSo !== undefined) set.sendSo = patch.sendSo
+    if (patch.processes !== undefined) set.processes = patch.processes
     const [row] = await this.db
       .insert(schema.waGroups)
       .values({
@@ -935,6 +937,7 @@ export class DrizzleStore implements Store {
         subject: patch.subject ?? null,
         partyGroupId: patch.partyGroupId ?? null,
         sendSo: patch.sendSo ?? true,
+        processes: patch.processes ?? null,
       })
       .onConflictDoUpdate({ target: schema.waGroups.jid, set })
       .returning()

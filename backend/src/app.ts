@@ -88,6 +88,7 @@ import { normalizePhone } from './whatsapp/people'
 import { HairnetCheckError, type HairnetCheck } from './vision/hairnet'
 import { peelingRoutes, type PeelingIngest } from './peeling/ingest'
 import { peelingDay } from './queries/peeling'
+import { GROUP_PROCESSES, GROUP_PROCESS_IDS, groupProcesses, type GroupProcessId } from './domain/group-processes'
 import {
   categoryNameSchema,
   categoryUpdateSchema,
@@ -238,8 +239,12 @@ function daysBetween(from: string, to: string): number {
 }
 
 const waGroupSchema = z
-  .object({ partyGroupId: z.string().min(1).nullable().optional(), sendSo: z.boolean().optional() })
-  .refine((value) => value.partyGroupId !== undefined || value.sendSo !== undefined)
+  .object({
+    partyGroupId: z.string().min(1).nullable().optional(),
+    sendSo: z.boolean().optional(),
+    processes: z.array(z.enum(GROUP_PROCESS_IDS as [GroupProcessId, ...GroupProcessId[]])).max(20).optional(),
+  })
+  .refine((value) => value.partyGroupId !== undefined || value.sendSo !== undefined || value.processes !== undefined)
 
 const partyGroupSchema = z.object({
   name: z.string().trim().min(1).max(120),
@@ -1313,13 +1318,28 @@ export function createApp(deps: AppDeps) {
     const groups = [
       ...live.map((group) => {
         const row = stored.find((entry) => entry.jid === group.id)
-        return { ...group, partyGroupId: row?.partyGroupId ?? null, sendSo: row?.sendSo ?? true, inGroup: true }
+        return {
+          ...group,
+          partyGroupId: row?.partyGroupId ?? null,
+          sendSo: row?.sendSo ?? true,
+          processes: groupProcesses({ subject: group.subject, processes: row?.processes ?? null }),
+          inGroup: true,
+        }
       }),
       ...stored
         .filter((row) => !live.some((group) => group.id === row.jid))
-        .map((row) => ({ id: row.jid, subject: row.subject ?? row.jid, size: null, partyGroupId: row.partyGroupId, sendSo: row.sendSo, inGroup: !error ? false : null })),
+        .map((row) => ({
+          id: row.jid,
+          subject: row.subject ?? row.jid,
+          size: null,
+          partyGroupId: row.partyGroupId,
+          sendSo: row.sendSo,
+          processes: groupProcesses(row),
+          inGroup: !error ? false : null,
+        })),
     ]
-    return c.json(error ? { groups, error } : { groups })
+    const processCatalogue = GROUP_PROCESSES.map(({ id, label, description }) => ({ id, label, description }))
+    return c.json(error ? { groups, processCatalogue, error } : { groups, processCatalogue })
   })
 
   app.get('/api/whatsapp/groups/:jid', async (c) => {
@@ -1337,8 +1357,8 @@ export function createApp(deps: AppDeps) {
     const jid = c.req.param('jid')
     if (!/^[\w.-]+@g\.us$/.test(jid)) return c.json({ error: 'That is not a WhatsApp group id' }, 400)
     const parsed = waGroupSchema.safeParse(await c.req.json().catch(() => null))
-    if (!parsed.success) return c.json({ error: 'Choose a party group (or none) and whether to send sales orders' }, 400)
-    const { partyGroupId, sendSo } = parsed.data
+    if (!parsed.success) return c.json({ error: 'Choose a party group (or none), whether to send sales orders and its processes' }, 400)
+    const { partyGroupId, sendSo, processes } = parsed.data
     if (partyGroupId && !(await deps.store.getPartyGroup(partyGroupId))) {
       return c.json({ error: 'That party group does not exist' }, 404)
     }
@@ -1347,6 +1367,7 @@ export function createApp(deps: AppDeps) {
     const group = await deps.store.saveWaGroup(jid, {
       ...(partyGroupId !== undefined ? { partyGroupId } : {}),
       ...(sendSo !== undefined ? { sendSo } : {}),
+      ...(processes !== undefined ? { processes: [...new Set(processes)] } : {}),
       ...(subject ? { subject } : {}),
     })
     return c.json({ group })

@@ -515,9 +515,14 @@ export type WaGroupRow = {
   size: number | null
   partyGroupId: string | null
   sendSo: boolean
+  /** Plant processes the group takes part in (peeling_brief), the defaults filled in. */
+  processes: string[]
   /** The bot is in the group now (false: only known from earlier messages; null: the gateway is down). */
   inGroup: boolean | null
 }
+
+/** A plant process a WhatsApp group can take part in (Settings → WhatsApp groups). */
+export type GroupProcess = { id: string; label: string; description: string }
 
 export type CustomerPoStatus = 'received' | 'needs_review' | 'awaiting_proceed' | 'short' | 'checked' | 'cancelled'
 export type CheckVerdict = 'pass' | 'pass_with_incoming' | 'fail'
@@ -1295,19 +1300,19 @@ export type PayrollResponse = {
 
 // Peeling ----------------------------------------------------------------------
 
-export type PeelingKind = 'infeed' | 'waste' | 'other'
+export type PeelingKind = 'infeed' | 'waste' | 'stem' | 'unmatured' | 'other'
+
+/** Weight by kind; other is ripened and anything else that is not infeed, peel waste, stem or unmatured. */
+export type PeelingKg = { infeedKg: number; wasteKg: number; stemKg: number; unmaturedKg: number; otherKg: number }
 
 export type PeelingPerson = {
   name: string
   cardNo: string | null
   count: number
-  infeedKg: number
-  wasteKg: number
-  otherKg: number
   firstAt: string | null
   lastAt: string | null
   categoryId: string | null
-}
+} & PeelingKg
 
 /** A group of peelers made on the Peeling page, e.g. Male or Female. */
 export type PeelingCategory = { id: string; name: string; people: string[] }
@@ -1326,10 +1331,7 @@ export type PeelingCategoryDay = {
   /** People in it who were given fruit to peel that day. */
   peelers: number
   count: number
-  infeedKg: number
-  wasteKg: number
-  otherKg: number
-}
+} & PeelingKg
 
 /** One day at the peeling-area scale, from the weighing PC's own records. */
 export type PeelingResponse = {
@@ -1337,15 +1339,12 @@ export type PeelingResponse = {
   firstDay: string | null
   lastDay: string | null
   count: number
-  infeedKg: number
-  wasteKg: number
-  otherKg: number
   lastWeighedAt: string | null
   products: Array<{ product: string; kind: PeelingKind; count: number; kg: number }>
   people: PeelingPerson[]
   /** Empty until someone makes a category. */
   categories: PeelingCategoryDay[]
-  hours: Array<{ hour: number; count: number; infeedKg: number; wasteKg: number; otherKg: number }>
+  hours: Array<{ hour: number; count: number } & PeelingKg>
   reader: {
     pcState: 'on' | 'off'
     pcSince: string | null
@@ -1353,4 +1352,4 @@ export type PeelingResponse = {
     historyDone: boolean
     lastError: string | null
   } | null
-}
+} & PeelingKg

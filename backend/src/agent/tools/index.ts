@@ -11,6 +11,7 @@ import { hrTools } from './hr'
 import { reportTools } from './reports'
 import { masterTools } from './masters'
 import { orderTools } from './orders'
+import { peelingTools } from './peeling'
 import { productionTools } from './production'
 import { purchasingTools } from './purchasing'
 import { salesTools } from './sales'
@@ -29,6 +30,7 @@ export const CATALOGUE: readonly AgentTool[] = [
   ...orderTools,
   ...salesOrderTools,
   ...productionTools,
+  ...peelingTools,
   ...purchasingTools,
   ...documentTools,
   ...taskTools,

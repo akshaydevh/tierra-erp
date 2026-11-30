@@ -1933,12 +1933,13 @@ describe('roles and sign-in', () => {
     const admin = await login(ctx.app, 'alex.thomas@tierra.test')
     const listed = await ctx.app.request('/api/whatsapp/groups', { headers: { cookie: admin } })
     expect(await listed.json()).toEqual({
-      groups: [{ id: GROUP, subject: 'Acme Retail – Tierra demo', size: 4, partyGroupId: null, sendSo: true, inGroup: true }],
+      groups: [{ id: GROUP, subject: 'Acme Retail – Tierra demo', size: 4, partyGroupId: null, sendSo: true, processes: [], inGroup: true }],
+      processCatalogue: [expect.objectContaining({ id: 'peeling_brief', label: 'Peeling brief' })],
     })
     ctx.evolution.failGroups = true
     const down = await ctx.app.request('/api/whatsapp/groups', { headers: { cookie: admin } })
     expect(down.status).toBe(200)
-    expect(await down.json()).toEqual({ groups: [], error: 'WhatsApp gateway is unavailable' })
+    expect(await down.json()).toEqual({ groups: [], processCatalogue: expect.any(Array), error: 'WhatsApp gateway is unavailable' })
   })
 
   it('stops sign-in after 10 wrong passwords from the same address', async () => {
@@ -2084,8 +2085,16 @@ describe('P3: WhatsApp groups, party groups and the PO intake pages', () => {
     })
     const listed = (await (await ctx.app.request('/api/whatsapp/groups', { headers: { cookie: admin } })).json()) as { groups: unknown[] }
     expect(listed.groups).toEqual([
-      { id: MAPPED, subject: 'Acme Retail – Tierra demo', size: 4, partyGroupId: party.id, sendSo: false, inGroup: true },
+      { id: MAPPED, subject: 'Acme Retail – Tierra demo', size: 4, partyGroupId: party.id, sendSo: false, processes: [], inGroup: true },
     ])
+    // processes: only known ones, saved as given
+    expect((await ctx.app.request(`/api/whatsapp/groups/${MAPPED}`, json('PUT', admin, { processes: ['payroll_blast'] }))).status).toBe(400)
+    await ctx.app.request(`/api/whatsapp/groups/${MAPPED}`, json('PUT', admin, { processes: ['peeling_brief'] }))
+    expect((await ctx.store.getWaGroup(MAPPED))?.processes).toEqual(['peeling_brief'])
+    const withBrief = (await (await ctx.app.request('/api/whatsapp/groups', { headers: { cookie: admin } })).json()) as { groups: Array<{ processes: string[] }> }
+    expect(withBrief.groups[0]?.processes).toEqual(['peeling_brief'])
+    await ctx.app.request(`/api/whatsapp/groups/${MAPPED}`, json('PUT', admin, { processes: [] }))
+    expect((await ctx.store.getWaGroup(MAPPED))?.processes).toEqual([])
     expect((await ctx.app.request(`/api/whatsapp/groups/${MAPPED}`, { headers: { cookie: office } })).status).toBe(200)
     // unmapping
     await ctx.app.request(`/api/whatsapp/groups/${MAPPED}`, json('PUT', admin, { partyGroupId: null }))

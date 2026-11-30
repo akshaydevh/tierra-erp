@@ -21,6 +21,7 @@ import { generateDailyCosting } from '../workflows/daily-costing'
 import { generateMis } from '../workflows/mis'
 import type { AgentDeps } from './deps'
 import { intakePdf } from './intake'
+import { peelingGroupTurn } from './peeling-turn'
 import { PhotoReadError, describePhoto } from './packet-reader'
 import { DOCUMENT_SUBJECT, applyAttachmentRule, deliverFile, lastDocumentFor, withNotes } from './files'
 import { documentByKey, parseDocKey } from '../queries/documents'
@@ -365,6 +366,12 @@ export async function routeMessage(
 
   const quotedText = message.quotedText?.trim() || null
   if (!text && !quotedText) return chatKind === 'group' ? null : sendBotText(deps, message, HERE)
+
+  // a group that takes the peeling brief answers peeling questions (with or without a mention)
+  if (chatKind === 'group' && text) {
+    const peeling = await peelingGroupTurn(deps, message, text)
+    if (peeling !== undefined) return peeling
+  }
 
   const audience = await buildAudience(deps, { chatKind, remoteJid: message.remoteJid, speaker })
   if (audience.kind === 'public' && audience.reason === 'unmapped_group') {

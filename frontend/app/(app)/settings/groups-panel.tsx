@@ -1,7 +1,13 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
-import type { Me, PartyGroup, PartyMember, PartyRow, WaGroupRow } from '@/lib/types'
+import type { GroupProcess, Me, PartyGroup, PartyMember, PartyRow, WaGroupRow } from '@/lib/types'
+
+type GroupDraft = { partyGroupId: string; sendSo: boolean; processes: string[] }
+
+function draftOf(group: WaGroupRow): GroupDraft {
+  return { partyGroupId: group.partyGroupId ?? '', sendSo: group.sendSo, processes: group.processes ?? [] }
+}
 
 type Draft = { id: string | null; name: string; alias: string; members: PartyMember[] }
 
@@ -178,7 +184,8 @@ export function GroupsPanel({ me }: { me: Me }) {
   const canManage = me.role === 'admin'
   const [parties, setParties] = useState<PartyGroup[]>([])
   const [groups, setGroups] = useState<WaGroupRow[]>([])
-  const [drafts, setDrafts] = useState<Record<string, { partyGroupId: string; sendSo: boolean }>>({})
+  const [drafts, setDrafts] = useState<Record<string, GroupDraft>>({})
+  const [catalogue, setCatalogue] = useState<GroupProcess[]>([])
   const [gatewayError, setGatewayError] = useState('')
   const [rowErrors, setRowErrors] = useState<Record<string, string>>({})
   const [editing, setEditing] = useState<Draft | null>(null)
@@ -194,8 +201,9 @@ export function GroupsPanel({ me }: { me: Me }) {
   const loadGroups = useCallback(async () => {
     if (!canManage) return
     const response = await fetch('/api/whatsapp/groups')
-    const body = await readJson<{ groups?: WaGroupRow[]; error?: string }>(response)
+    const body = await readJson<{ groups?: WaGroupRow[]; processCatalogue?: GroupProcess[]; error?: string }>(response)
     setGroups(body?.groups ?? [])
+    setCatalogue(body?.processCatalogue ?? [])
     setGatewayError(body?.error ?? (response.ok ? '' : 'Could not load WhatsApp groups'))
   }, [canManage])
 
@@ -205,13 +213,13 @@ export function GroupsPanel({ me }: { me: Me }) {
   }, [loadParties, loadGroups])
 
   async function saveGroup(group: WaGroupRow) {
-    const draft = drafts[group.id] ?? { partyGroupId: group.partyGroupId ?? '', sendSo: group.sendSo }
+    const draft = drafts[group.id] ?? draftOf(group)
     setPendingId(group.id)
     setRowErrors((current) => ({ ...current, [group.id]: '' }))
     const response = await fetch(`/api/whatsapp/groups/${encodeURIComponent(group.id)}`, {
       method: 'PUT',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ partyGroupId: draft.partyGroupId || null, sendSo: draft.sendSo }),
+      body: JSON.stringify({ partyGroupId: draft.partyGroupId || null, sendSo: draft.sendSo, processes: draft.processes }),
     })
     setPendingId(null)
     if (!response.ok) {
@@ -252,7 +260,9 @@ export function GroupsPanel({ me }: { me: Me }) {
             <p>
               Link each customer&apos;s WhatsApp group to its party group. In a linked group Tierra Bot reads purchase-order PDFs
               without a mention and answers questions about that customer only. Send SO controls whether approved sales orders
-              go to the group.
+              go to the group. Processes add a group to a plant routine: with Peeling brief, the bot posts the peeling figures there
+              every hour while peeling is on and answers peeling questions without a mention. The Administration group has it
+              until you change it.
             </p>
           </div>
           <span className="zid">Customers</span>
@@ -263,8 +273,13 @@ export function GroupsPanel({ me }: { me: Me }) {
           {canManage && groups.length === 0 && !gatewayError ? <p className="stamp">Tierra Bot is not in any WhatsApp group yet.</p> : null}
           <div className="rels">
             {groups.map((group) => {
-              const draft = drafts[group.id] ?? { partyGroupId: group.partyGroupId ?? '', sendSo: group.sendSo }
+              const draft = drafts[group.id] ?? draftOf(group)
               const pending = pendingId === group.id
+              const toggleProcess = (id: string, on: boolean) =>
+                setDrafts((current) => ({
+                  ...current,
+                  [group.id]: { ...draft, processes: on ? [...draft.processes.filter((p) => p !== id), id] : draft.processes.filter((p) => p !== id) },
+                }))
               return (
                 <div className="rel withrole" key={group.id}>
                   <div>
@@ -275,6 +290,22 @@ export function GroupsPanel({ me }: { me: Me }) {
                     <div className="stamp">
                       {group.size !== null ? `${group.size} members` : group.inGroup === false ? 'Bot no longer in this group' : 'Known from earlier messages'}
                     </div>
+                    {catalogue.length ? (
+                      <fieldset className="procs">
+                        <legend className="sr">Processes for {group.subject}</legend>
+                        {catalogue.map((process) => (
+                          <label key={process.id} className="stamp proc" title={process.description}>
+                            <input
+                              type="checkbox"
+                              checked={draft.processes.includes(process.id)}
+                              disabled={pending}
+                              onChange={(event) => toggleProcess(process.id, event.target.checked)}
+                            />
+                            {process.label}
+                          </label>
+                        ))}
+                      </fieldset>
+                    ) : null}
                     {rowErrors[group.id] ? <p className="formerror">{rowErrors[group.id]}</p> : null}
                   </div>
                   <div className="field">

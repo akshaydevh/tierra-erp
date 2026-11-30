@@ -394,6 +394,10 @@ td .sub { font-size: 12px; color: var(--inksoft); margin-top: 2px; }
 .rel.withrole { grid-template-columns: minmax(160px, 1fr) 140px minmax(180px, 260px) auto; }
 .rel b { display: block; font-size: 14px; font-weight: 700; }
 .relname { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+/* a WhatsApp group's plant processes (Settings → WhatsApp groups) */
+.procs { border: 0; padding: 0; margin: 8px 0 0; display: flex; flex-wrap: wrap; gap: 6px 14px; }
+.procs .proc { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.procs .proc input { width: auto; height: auto; margin: 0; }
 .rel .field select { height: 40px; padding: 0 12px; }
 .rel .field input { height: 40px; padding: 0 14px; }
 .formgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; align-items: end; }

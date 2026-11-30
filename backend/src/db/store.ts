@@ -109,7 +109,13 @@ export class CustomerPoRevisionTakenError extends Error {
   }
 }
 
-export type WaGroupPatch = { subject?: string | null; partyGroupId?: string | null; sendSo?: boolean }
+export type WaGroupPatch = {
+  subject?: string | null
+  partyGroupId?: string | null
+  sendSo?: boolean
+  /** The group's processes, replacing what was saved; null goes back to the defaults. */
+  processes?: string[] | null
+}
 
 export interface Store {
   findUserByEmail(email: string): Promise<User | null>

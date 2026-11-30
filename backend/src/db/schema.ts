@@ -303,6 +303,8 @@ export const waGroups = pgTable('wa_groups', {
   subject: text('subject'),
   partyGroupId: text('party_group_id').references(() => partyGroups.id, { onDelete: 'set null' }),
   sendSo: boolean('send_so').notNull().default(true),
+  /** Plant processes the group takes part in ('peeling_brief'). Null: never set, so the defaults apply. */
+  processes: text('processes').array(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 })
 

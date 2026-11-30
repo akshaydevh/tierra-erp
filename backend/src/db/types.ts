@@ -253,6 +253,8 @@ export type WaGroup = {
   subject: string | null
   partyGroupId: string | null
   sendSo: boolean
+  /** Plant processes the group takes part in, as saved. Null: never set (see domain/group-processes.ts for the defaults). */
+  processes: string[] | null
   updatedAt: string
 }
 

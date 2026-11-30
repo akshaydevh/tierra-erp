@@ -587,12 +587,13 @@ export class MemoryStore implements Store {
   async saveWaGroup(jid: string, patch: WaGroupPatch): Promise<WaGroup> {
     let row = this.waGroups.find((group) => group.jid === jid)
     if (!row) {
-      row = { jid, subject: null, partyGroupId: null, sendSo: true, updatedAt: new Date().toISOString() }
+      row = { jid, subject: null, partyGroupId: null, sendSo: true, processes: null, updatedAt: new Date().toISOString() }
       this.waGroups.push(row)
     }
     if (patch.subject !== undefined) row.subject = patch.subject
     if (patch.partyGroupId !== undefined) row.partyGroupId = patch.partyGroupId
     if (patch.sendSo !== undefined) row.sendSo = patch.sendSo
+    if (patch.processes !== undefined) row.processes = patch.processes ? [...patch.processes] : null
     row.updatedAt = new Date().toISOString()
     return { ...row }
   }

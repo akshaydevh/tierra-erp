@@ -90,6 +90,8 @@ In groups, an @mention of the bot's number arrives as a WhatsApp LID. The first 
 
 Tasks go to a role, not a person. Every new task is sent on WhatsApp to whoever holds that role. They finish it by replying *done* to the message or reacting 👍 to it, and the person who raised it is told.
 
+Each WhatsApp group can take part in plant processes (Settings → WhatsApp groups → Processes). *Peeling brief* is the first: every hour while peeling is on (something weighed at the peeling scale today within the past hour), Tierra Bot posts the day so far in that group: date, time, infeed, peel waste, stem, unmatured, and the number of peelers in the Male and Female categories from the Peeling page. The first brief goes out as soon as peeling starts and the last one the hour after it stops. Until someone changes it, the group whose name contains "Administration" has it. In a group with the peeling brief, anyone can ask for peeling figures without mentioning the bot ("peeling status?", "infeed yesterday"); in a direct chat or on the desk the agent answers them with the peeling_day tool.
+
 Send `test pdf` to Tierra Bot from a linked account to get a one-page test PDF back. It checks fonts, the ₹ sign and Indian number formatting.
 
 `WHATSAPP_BOT_MODE` is `personal` by default: the bot runs on someone's own phone, as today. Set it to `dedicated` when the bot has its own number. Then every message the bot's phone sends is treated as the bot's own.

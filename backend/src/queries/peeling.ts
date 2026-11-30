@@ -3,31 +3,43 @@ import { day, isIsoDay, num, text, timestamp, type SapSql } from '../sap/db'
 // Weighments from the peeling-area scale (table peeling_weighments, filled by the factory reader).
 // The weighing software leaves net and tare at 0 and records the weight as gross, so a row's weight is
 // net when it has one, else gross less tare. The peeler is the software's "Employee" field, which it
-// stores as Entry_Supplier_Name; waste bins (stem, immature) are entered there too, as pseudo-employees.
+// stores as Entry_Supplier_Name; waste bins (stem, immature) are entered there too, as pseudo-employees, so stem
+// and unmatured are told apart by the product or, failing that, by that name.
 
 const KG = `case when coalesce(net_kg, 0) > 0 then net_kg else coalesce(gross_kg, 0) - coalesce(tare_kg, 0) end`
 // raw is a JSON object; a row stored as JSON text (an early batch could be) is read through as an object too.
 const RAW = `(case when jsonb_typeof(raw) = 'string' then (raw #>> '{}')::jsonb else raw end)`
 export const PEELING_PERSON = `coalesce(nullif(${RAW}->>'Entry_Supplier_Name', ''), nullif(card_no, ''), 'Unknown')`
-/** infeed (fruit given out), waste (peel weighed back), or other (stem, ripened, immature...). */
+const INFEED = `lower(coalesce(product, '')) like 'infeed%'`
+/** "Stem", "STEM BIN". */
+const STEM = `'\\mstems?\\M'`
+/** "Unmatured", "Unmetured", "Un matured", "Immature": the spellings the shed uses. */
+const UNMATURED = `'(\\mun\\s*-?\\s*m[ae]t[ue]?u?r|\\mimmatur)'`
+/**
+ * infeed (fruit given out), waste (peel weighed back), stem, unmatured, or other (ripened and anything else). A
+ * product names the kind; a bin entered as a person (a "Stem" employee) counts by its name unless it is infeed.
+ */
 const KIND = `case
-  when lower(product) like 'infeed%' then 'infeed'
-  when replace(lower(product), ' ', '') like 'peelwaste%' then 'waste'
+  when coalesce(product, '') ~* ${STEM} or (not ${INFEED} and ${PEELING_PERSON} ~* ${STEM}) then 'stem'
+  when coalesce(product, '') ~* ${UNMATURED} or (not ${INFEED} and ${PEELING_PERSON} ~* ${UNMATURED}) then 'unmatured'
+  when ${INFEED} then 'infeed'
+  when replace(lower(coalesce(product, '')), ' ', '') like 'peelwast%' then 'waste'
   else 'other' end`
 
-export type PeelingProduct = { product: string; kind: 'infeed' | 'waste' | 'other'; count: number; kg: number }
+export type PeelingKind = 'infeed' | 'waste' | 'stem' | 'unmatured' | 'other'
+const KINDS: readonly PeelingKind[] = ['infeed', 'waste', 'stem', 'unmatured', 'other']
+export type PeelingProduct = { product: string; kind: PeelingKind; count: number; kg: number }
+/** Weight by kind; other is ripened and anything else that is not infeed, peel waste, stem or unmatured. */
+export type PeelingKg = { infeedKg: number; wasteKg: number; stemKg: number; unmaturedKg: number; otherKg: number }
 export type PeelingPerson = {
   name: string
   cardNo: string | null
   count: number
-  infeedKg: number
-  wasteKg: number
-  otherKg: number
   firstAt: string | null
   lastAt: string | null
   /** The category this person is in, if any. */
   categoryId: string | null
-}
+} & PeelingKg
 /** One category's day. id null: everyone not in a category. */
 export type PeelingCategoryDay = {
   id: string | null
@@ -37,11 +49,8 @@ export type PeelingCategoryDay = {
   /** Of those, the ones given fruit to peel. Waste bins and helpers who only weigh waste are not peelers. */
   peelers: number
   count: number
-  infeedKg: number
-  wasteKg: number
-  otherKg: number
-}
-export type PeelingHour = { hour: number; count: number; infeedKg: number; wasteKg: number; otherKg: number }
+} & PeelingKg
+export type PeelingHour = { hour: number; count: number } & PeelingKg
 export type PeelingReader = {
   pcState: 'on' | 'off'
   pcSince: string | null
@@ -55,9 +64,6 @@ export type PeelingDay = {
   firstDay: string | null
   lastDay: string | null
   count: number
-  infeedKg: number
-  wasteKg: number
-  otherKg: number
   lastWeighedAt: string | null
   products: PeelingProduct[]
   people: PeelingPerson[]
@@ -65,9 +71,28 @@ export type PeelingDay = {
   categories: PeelingCategoryDay[]
   hours: PeelingHour[]
   reader: PeelingReader | null
-}
+} & PeelingKg
+
+const NO_KG: PeelingKg = { infeedKg: 0, wasteKg: 0, stemKg: 0, unmaturedKg: 0, otherKg: 0 }
 
 const round = (value: unknown): number => Math.round(num(value) * 1000) / 1000
+
+/** The kg columns a query's sums give (infeed_kg, waste_kg ...). */
+function kgOf(row: Record<string, unknown>): PeelingKg {
+  return {
+    infeedKg: round(row.infeed_kg),
+    wasteKg: round(row.waste_kg),
+    stemKg: round(row.stem_kg),
+    unmaturedKg: round(row.unmatured_kg),
+    otherKg: round(row.other_kg),
+  }
+}
+
+/** The latest weighment at the peeling scale, or null before the first. */
+export async function lastWeighedAt(sql: SapSql): Promise<string | null> {
+  const [row] = await sql`select max(weighed_at) as at from peeling_weighments`
+  return timestamp(row?.at)
+}
 
 /** One day at the peeling scale, in India time. Without a date: the latest day that has weighments. */
 export async function peelingDay(sql: SapSql, asked: string | null | undefined): Promise<PeelingDay> {
@@ -89,7 +114,7 @@ export async function peelingDay(sql: SapSql, asked: string | null | undefined):
     : null
   const date = isIsoDay(asked) ? asked : lastDay
   const empty: PeelingDay = {
-    date, firstDay, lastDay, count: 0, infeedKg: 0, wasteKg: 0, otherKg: 0, lastWeighedAt: null,
+    date, firstDay, lastDay, count: 0, ...NO_KG, lastWeighedAt: null,
     products: [], people: [], categories: [], hours: [], reader,
   }
   if (!date) return empty
@@ -102,6 +127,8 @@ export async function peelingDay(sql: SapSql, asked: string | null | undefined):
     count(*) as count,
     coalesce(sum(${kg}) filter (where ${kind} = 'infeed'), 0) as infeed_kg,
     coalesce(sum(${kg}) filter (where ${kind} = 'waste'), 0) as waste_kg,
+    coalesce(sum(${kg}) filter (where ${kind} = 'stem'), 0) as stem_kg,
+    coalesce(sum(${kg}) filter (where ${kind} = 'unmatured'), 0) as unmatured_kg,
     coalesce(sum(${kg}) filter (where ${kind} = 'other'), 0) as other_kg`
 
   const [products, people, hours] = await Promise.all([
@@ -129,7 +156,7 @@ export async function peelingDay(sql: SapSql, asked: string | null | undefined):
 
   const productRows: PeelingProduct[] = products.map((row) => ({
     product: String(row.product),
-    kind: row.kind === 'infeed' || row.kind === 'waste' ? row.kind : 'other',
+    kind: KINDS.includes(row.kind as PeelingKind) ? (row.kind as PeelingKind) : 'other',
     count: num(row.count),
     kg: round(row.kg),
   }))
@@ -139,9 +166,7 @@ export async function peelingDay(sql: SapSql, asked: string | null | undefined):
     name: String(row.name),
     cardNo: text(row.card_no),
     count: num(row.count),
-    infeedKg: round(row.infeed_kg),
-    wasteKg: round(row.waste_kg),
-    otherKg: round(row.other_kg),
+    ...kgOf(row),
     firstAt: timestamp(row.first_at),
     lastAt: timestamp(row.last_at),
     categoryId: text(row.category_id),
@@ -152,7 +177,8 @@ export async function peelingDay(sql: SapSql, asked: string | null | undefined):
     return {
       id, name, people: members.length, peelers: members.filter((row) => row.infeedKg > 0).length,
       count: members.reduce((total, row) => total + row.count, 0),
-      infeedKg: sum((row) => row.infeedKg), wasteKg: sum((row) => row.wasteKg), otherKg: sum((row) => row.otherKg),
+      infeedKg: sum((row) => row.infeedKg), wasteKg: sum((row) => row.wasteKg), stemKg: sum((row) => row.stemKg),
+      unmaturedKg: sum((row) => row.unmaturedKg), otherKg: sum((row) => row.otherKg),
     }
   }
   const categories = named.length
@@ -164,6 +190,8 @@ export async function peelingDay(sql: SapSql, asked: string | null | undefined):
     count: productRows.reduce((sum, row) => sum + row.count, 0),
     infeedKg: of('infeed'),
     wasteKg: of('waste'),
+    stemKg: of('stem'),
+    unmaturedKg: of('unmatured'),
     otherKg: of('other'),
     lastWeighedAt: timestamp(last?.at),
     products: productRows,
@@ -171,9 +199,7 @@ export async function peelingDay(sql: SapSql, asked: string | null | undefined):
     hours: hours.map((row) => ({
       hour: num(row.hour),
       count: num(row.count),
-      infeedKg: round(row.infeed_kg),
-      wasteKg: round(row.waste_kg),
-      otherKg: round(row.other_kg),
+      ...kgOf(row),
     })),
   }
 }
