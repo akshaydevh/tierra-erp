@@ -3,8 +3,8 @@ import type { PeelingCategoryDay, PeelingDay } from '../queries/peeling'
 import { askedDay, briefFigures, briefText, dueBriefSlot, isPeelingQuestion, slotTime } from './brief'
 import { groupProcesses, hasProcess } from '../domain/group-processes'
 
-const category = (id: string | null, name: string, peelers: number): PeelingCategoryDay => ({
-  id, name, people: peelers, peelers, count: 0, infeedKg: 0, wasteKg: 0, stemKg: 0, unmaturedKg: 0, otherKg: 0,
+const category = (id: string | null, name: string, infeedKg: number, peelers = 5): PeelingCategoryDay => ({
+  id, name, people: peelers, peelers, count: 0, infeedKg, wasteKg: 0, stemKg: 0, unmaturedKg: 0, otherKg: 0,
 })
 
 const day = (categories: PeelingCategoryDay[]): PeelingDay & { date: string } => ({
@@ -14,8 +14,8 @@ const day = (categories: PeelingCategoryDay[]): PeelingDay & { date: string } =>
 })
 
 describe('the peeling brief', () => {
-  it('fills the plain template: date, time, infeed, peel waste, stem, unmatured, male and female peelers', () => {
-    const figures = briefFigures(day([category('c1', 'Male', 8), category('c2', 'Female', 31), category(null, 'Not in a category', 2)]))
+  it('fills the plain template: date, time, infeed, peel waste, stem, unmatured, male and female infeed', () => {
+    const figures = briefFigures(day([category('c1', 'Male', 820.5), category('c2', 'Female', 1525.14), category(null, 'Not in a category', 0)]))
     expect(briefText(figures, new Date('2026-11-30T08:30:00Z'))).toBe(
       [
         '*Peeling brief*',
@@ -26,15 +26,17 @@ describe('the peeling brief', () => {
         'Peel waste: 1,234.5 kg',
         'Stem: 210.0 kg',
         'Unmatured: 12.3 kg',
-        'Male: 8 peelers',
-        'Female: 31 peelers',
+        'Male: 820.5 kg',
+        'Female: 1,525.1 kg',
       ].join('\n'),
     )
   })
 
   it('reads Male / Female from the categories by name, and shows a dash when there is no such category', () => {
-    expect(briefFigures(day([category('a', 'Gents', 1), category('b', 'Ladies team', 12)]))).toMatchObject({ male: 1, female: 12 })
-    expect(briefFigures(day([category('a', 'Shift A', 9)]))).toMatchObject({ male: null, female: null })
+    expect(briefFigures(day([category('a', 'Gents', 100.5), category('b', 'Ladies team', 1200)]))).toMatchObject({ maleKg: 100.5, femaleKg: 1200 })
+    // "Female" is not read as "Male", and a category with no infeed yet still shows 0 kg
+    expect(briefFigures(day([category('b', 'Female', 0)]))).toMatchObject({ maleKg: null, femaleKg: 0 })
+    expect(briefFigures(day([category('a', 'Shift A', 900)]))).toMatchObject({ maleKg: null, femaleKg: null })
     expect(briefText(briefFigures(day([])), new Date('2026-11-30T03:30:00Z'))).toContain('Male: —\nFemale: —')
   })
 })

@@ -3,11 +3,11 @@ import { peelingDay, type PeelingCategoryDay, type PeelingDay } from '../queries
 import type { SapSql } from '../sap/db'
 
 // The peeling brief: the day so far at the peeling-shed scale, in the plain template the shed used to type into
-// the Administration group (date, time, infeed, peel waste, stem, unmatured, male and female peelers).
+// the Administration group (date, time, infeed, peel waste, stem, unmatured, and the infeed peeled by men and women).
 
 const IST = 'Asia/Kolkata'
 
-/** Peelers in the Male / Female categories made on the Peeling page ("Male", "Men", "Gents"; "Female", "Ladies"). */
+/** The Male / Female categories made on the Peeling page ("Male", "Men", "Gents"; "Female", "Ladies"). */
 const MALE = /^\s*(male|men|gents?)\b/i
 const FEMALE = /^\s*(female|women|ladies|lady)\b/i
 
@@ -17,14 +17,14 @@ export type BriefFigures = {
   wasteKg: number
   stemKg: number
   unmaturedKg: number
-  /** Peelers (people given fruit) in the Male / Female categories; null when there is no such category. */
-  male: number | null
-  female: number | null
+  /** Infeed (fruit given to peelers) of the Male / Female categories, in kg; null when there is no such category. */
+  maleKg: number | null
+  femaleKg: number | null
 }
 
-function peelersIn(categories: PeelingCategoryDay[], pattern: RegExp): number | null {
+function infeedOf(categories: PeelingCategoryDay[], pattern: RegExp): number | null {
   const matching = categories.filter((category) => category.id && pattern.test(category.name))
-  return matching.length ? matching.reduce((sum, category) => sum + category.peelers, 0) : null
+  return matching.length ? Math.round(matching.reduce((sum, category) => sum + category.infeedKg, 0) * 1000) / 1000 : null
 }
 
 export function briefFigures(day: PeelingDay & { date: string }): BriefFigures {
@@ -34,18 +34,14 @@ export function briefFigures(day: PeelingDay & { date: string }): BriefFigures {
     wasteKg: day.wasteKg,
     stemKg: day.stemKg,
     unmaturedKg: day.unmaturedKg,
-    male: peelersIn(day.categories, MALE),
-    female: peelersIn(day.categories, FEMALE),
+    maleKg: infeedOf(day.categories, MALE),
+    femaleKg: infeedOf(day.categories, FEMALE),
   }
 }
 
 const kg = (value: number) =>
   `${new Intl.NumberFormat('en-IN', { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(value)} kg`
 
-function peelers(value: number | null): string {
-  if (value === null) return '—'
-  return `${value} ${value === 1 ? 'peeler' : 'peelers'}`
-}
 
 /** 30 Nov 2026 */
 export function briefDate(isoDay: string): string {
@@ -70,8 +66,8 @@ export function briefText(figures: BriefFigures, at: Date): string {
     `Peel waste: ${kg(figures.wasteKg)}`,
     `Stem: ${kg(figures.stemKg)}`,
     `Unmatured: ${kg(figures.unmaturedKg)}`,
-    `Male: ${peelers(figures.male)}`,
-    `Female: ${peelers(figures.female)}`,
+    `Male: ${figures.maleKg === null ? '—' : kg(figures.maleKg)}`,
+    `Female: ${figures.femaleKg === null ? '—' : kg(figures.femaleKg)}`,
   ].join('\n')
 }
 

@@ -3,8 +3,8 @@ import { day, isIsoDay, num, text, timestamp, type SapSql } from '../sap/db'
 // Weighments from the peeling-area scale (table peeling_weighments, filled by the factory reader).
 // The weighing software leaves net and tare at 0 and records the weight as gross, so a row's weight is
 // net when it has one, else gross less tare. The peeler is the software's "Employee" field, which it
-// stores as Entry_Supplier_Name; waste bins (stem, immature) are entered there too, as pseudo-employees, so stem
-// and unmatured are told apart by the product or, failing that, by that name.
+// stores as Entry_Supplier_Name. Stem and unmatured are weighed into bins that the shed enters there as if they were
+// employees ("Stem", "Unmetured"), so they are told apart by that bin name (or, should the product ever say so, by it).
 
 const KG = `case when coalesce(net_kg, 0) > 0 then net_kg else coalesce(gross_kg, 0) - coalesce(tare_kg, 0) end`
 // raw is a JSON object; a row stored as JSON text (an early batch could be) is read through as an object too.

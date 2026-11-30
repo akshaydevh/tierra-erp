@@ -8,7 +8,7 @@ export const peelingTools = [
   defineTool({
     name: 'peeling_day',
     description:
-      'Peeling at the peeling-shed scale for one day, live during the day (India time): infeed (fruit given to peelers), peel waste, stem, unmatured and other (ripened) in kg, peelers in the Male and Female categories, each category, hour by hour and the top peelers, plus the peeling brief text. Use it for any peeling, infeed, peel waste, stem or unmatured question. Without a date: today; if nothing is weighed yet today it says so and gives the last day that had peeling. Not in SAP.',
+      'Peeling at the peeling-shed scale for one day, live during the day (India time): infeed (fruit given to peelers), peel waste, stem, unmatured and other (ripened) in kg, the infeed peeled by the Male and Female categories (kg), each category, hour by hour and the top peelers, plus the peeling brief text. Use it for any peeling, infeed, peel waste, stem or unmatured question. Without a date: today; if nothing is weighed yet today it says so and gives the last day that had peeling. Not in SAP.',
     scope: 'internal',
     args: z.object({ date: isoDay.optional() }),
     async run(ctx, args) {
@@ -34,8 +34,8 @@ export const peelingTools = [
         lastWeighedAt: day.lastWeighedAt,
         totals: { infeedKg: day.infeedKg, peelWasteKg: day.wasteKg, stemKg: day.stemKg, unmaturedKg: day.unmaturedKg, otherKg: day.otherKg },
         peelWastePctOfInfeed: day.infeedKg > 0 ? Math.round((day.wasteKg / day.infeedKg) * 1000) / 10 : null,
-        malePeelers: figures.male,
-        femalePeelers: figures.female,
+        maleInfeedKg: figures.maleKg,
+        femaleInfeedKg: figures.femaleKg,
         categories: day.categories.map((row) => ({
           name: row.name,
           peelers: row.peelers,

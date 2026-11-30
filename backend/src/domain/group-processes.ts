@@ -6,7 +6,7 @@ export const GROUP_PROCESSES = [
   {
     id: 'peeling_brief',
     label: 'Peeling brief',
-    description: 'Every hour while peeling is on, Tierra Bot posts the day so far: infeed, peel waste, stem, unmatured, male and female peelers. Anyone in the group can ask for peeling figures.',
+    description: 'Every hour while peeling is on, Tierra Bot posts the day so far: infeed, peel waste, stem, unmatured, and the infeed peeled by male and female peelers (kg). Anyone in the group can ask for peeling figures.',
   },
 ] as const
 
