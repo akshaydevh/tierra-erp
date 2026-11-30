@@ -261,7 +261,7 @@ export function GroupsPanel({ me }: { me: Me }) {
               Link each customer&apos;s WhatsApp group to its party group. In a linked group Tierra Bot reads purchase-order PDFs
               without a mention and answers questions about that customer only. Send SO controls whether approved sales orders
               go to the group. Processes add a group to a plant routine: with Peeling brief, the bot posts the peeling figures there
-              every hour while peeling is on and answers peeling questions without a mention. The Administration group has it
+              every hour while peeling is on and answers peeling questions put to Tierra Bot by name. The Administration group has it
               until you change it.
             </p>
           </div>

@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentDeps } from '../agent/deps'
-import { isPeelingGroupQuestion } from '../agent/peeling-turn'
 import { MemoryStore } from '../db/memory'
 import type { NewJob } from '../db/types'
 import type { EvolutionClient } from '../whatsapp/evolution'
-import type { IncomingMessage } from '../whatsapp/parse'
+import { audienceFor, type IncomingMessage } from '../whatsapp/parse'
+import { isPeelingQuestion } from '../peeling/brief'
 import { JOB_PEELING_BRIEF, JOB_PEELING_BRIEF_SEND, peelingBriefGroups, peelingBriefTick, queuePeelingBriefSends } from './peeling-brief'
 
 const ADMIN = '120363000000001@g.us'
@@ -91,11 +91,13 @@ describe('the hourly peeling brief', () => {
 })
 
 describe('peeling questions in groups', () => {
-  it('are taken without a mention in a group that takes the brief, and nowhere else', async () => {
-    const { deps } = setup()
-    expect(await isPeelingGroupQuestion(deps, groupMessage('peeling status?'))).toBe(true)
-    expect(await isPeelingGroupQuestion(deps, groupMessage('Infeed - 2586.078'))).toBe(false)
-    expect(await isPeelingGroupQuestion(deps, groupMessage('peeling status?', QC))).toBe(false)
-    expect(await isPeelingGroupQuestion(deps, { ...groupMessage('peeling status?'), text: '> 🧞‍♂️ Tierra Bot:\n\npeeling status?' })).toBe(false)
+  it('are answered only when the bot is named or mentioned', () => {
+    const bot = '919800000099'
+    expect(audienceFor(groupMessage('peeling status?'), bot)).toBe('ignore')
+    expect(audienceFor(groupMessage('infeed today'), bot)).toBe('ignore')
+    for (const text of ['Tierra Bot, peeling status?', 'hey Tierra infeed today', 'Tierra, stem yesterday?', '@919800000099 peeling status']) {
+      expect(audienceFor(groupMessage(text), bot)).toBe('group')
+      expect(isPeelingQuestion(text)).toBe(true)
+    }
   })
 })

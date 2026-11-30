@@ -1,8 +1,7 @@
 import { hasProcess } from '../domain/group-processes'
 import { isPeelingQuestion, peelingReply } from '../peeling/brief'
 import { isNotImported } from '../queries/meta'
-import { isBotEcho } from '../whatsapp/brand'
-import { isGroupJid, type IncomingMessage } from '../whatsapp/parse'
+import type { IncomingMessage } from '../whatsapp/parse'
 import { PEELING_BRIEF_PURPOSE } from '../workflows/peeling-brief'
 import type { AgentDeps } from './deps'
 import { knownGroup } from './groups'
@@ -10,21 +9,11 @@ import { sendBotText } from './outbox'
 
 /** What the bot says when it is called in a peeling-only group about something else. */
 export const PEELING_GROUP_HELP =
-  'In this group I share peeling figures. Ask "peeling status", "infeed today" or "peeling yesterday", and the peeling brief comes every hour while peeling is on.'
+  'In this group I share peeling figures. Ask "Tierra Bot, peeling status", "Tierra Bot, infeed today" or "Tierra Bot, peeling yesterday", and the peeling brief comes every hour while peeling is on.'
 
 /**
- * A group message that asks for peeling figures where the group takes the peeling brief. Asked without a mention
- * ("peeling status?", "infeed today") it is taken all the same (whatsapp/accept.ts); the bot's own messages never are.
- */
-export async function isPeelingGroupQuestion(deps: AgentDeps, message: IncomingMessage): Promise<boolean> {
-  if (!isGroupJid(message.remoteJid) || message.control || message.reaction || message.pdf) return false
-  if (isBotEcho(message.text) || (message.fromMe && deps.botMode === 'dedicated')) return false
-  if (!isPeelingQuestion(message.text)) return false
-  return hasProcess(await knownGroup(deps, message.remoteJid), 'peeling_brief')
-}
-
-/**
- * A group turn in a group that takes the peeling brief:
+ * A group turn in a group that takes the peeling brief. Like any group turn it only gets here when the bot was called:
+ * named ("Tierra Bot, peeling status?", "hey Tierra"), @mentioned, or replied to (whatsapp/parse.ts, audienceFor).
  * - a peeling question gets the brief for the day asked (today unless it names one);
  * - in a group linked to no customer (Administration), anything else gets one line on what the bot does here, and no
  *   "link this group" task: it is an internal group, not a customer waiting to be linked. A reply to a brief is a

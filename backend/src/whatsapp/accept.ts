@@ -1,7 +1,6 @@
 import { safeEqual } from '../auth/cookie'
 import type { AgentDeps } from '../agent/handle-message'
 import { CONFIDENCE_FLOOR } from '../agent/classifiers'
-import { isPeelingGroupQuestion } from '../agent/peeling-turn'
 import { incomingJob } from '../jobs/worker'
 import { requeueTaskNotices } from '../tasks/notify'
 import { isBotEcho } from './brand'
@@ -157,8 +156,6 @@ export async function acceptWebhook(
   }
   if (audience === 'ignore' && (await isMappedGroupPdf(deps, message))) audience = 'group'
   if (audience === 'ignore' && (await calledByName(deps, message))) audience = 'group'
-  // "peeling status?" in a group that takes the peeling brief needs no mention
-  if (audience === 'ignore' && (await isPeelingGroupQuestion(deps, message))) audience = 'group'
   if (audience === 'personal' && (await dropsUnknownDm(deps, message, connection.phoneNumber))) audience = 'ignore'
   if (audience === 'ignore') return { status: 200, body: { ignored: true } }
   if (await deps.store.findMessage(message.id)) return { status: 200, body: { duplicate: true } }

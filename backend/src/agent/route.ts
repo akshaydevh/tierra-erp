@@ -367,7 +367,7 @@ export async function routeMessage(
   const quotedText = message.quotedText?.trim() || null
   if (!text && !quotedText) return chatKind === 'group' ? null : sendBotText(deps, message, HERE)
 
-  // a group that takes the peeling brief answers peeling questions (with or without a mention)
+  // a group that takes the peeling brief answers peeling questions put to the bot
   if (chatKind === 'group' && text) {
     const peeling = await peelingGroupTurn(deps, message, text)
     if (peeling !== undefined) return peeling
