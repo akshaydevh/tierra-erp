@@ -14,7 +14,13 @@ export type LlmToolCall = {
 export type LlmMessage =
   | { role: 'system'; content: string }
   | { role: 'user'; content: string }
-  | { role: 'assistant'; content: string | null; tool_calls?: LlmToolCall[] }
+  | {
+      role: 'assistant'
+      content: string | null
+      tool_calls?: LlmToolCall[]
+      /** The reply exactly as the provider sent it (Claude's content blocks), replayed as is in the same turn. */
+      providerContent?: unknown
+    }
   | { role: 'tool'; tool_call_id: string; content: string }
 
 export type LlmTool = {
@@ -24,13 +30,21 @@ export type LlmTool = {
 
 export type ChatRequest = {
   messages: LlmMessage[]
+  /** The tools the model may call now; empty on the round that must answer. */
   tools: LlmTool[]
+  /**
+   * Every tool offered this turn. Claude needs the definitions of tools called earlier in the conversation even on
+   * the round that offers none (it then sends them with tool_choice none).
+   */
+  toolDefinitions?: LlmTool[]
   signal: AbortSignal
 }
 
 export type ChatResponse = {
   content: string | null
   toolCalls: LlmToolCall[]
+  /** The reply as the provider sent it, for replaying in the same turn (Claude). */
+  providerContent?: unknown
 }
 
 export type ChatModel = (request: ChatRequest) => Promise<ChatResponse>
@@ -38,7 +52,7 @@ export type ChatModel = (request: ChatRequest) => Promise<ChatResponse>
 /** No API key: the agent says it cannot answer instead of trying. */
 export class LlmUnavailableError extends Error {
   constructor() {
-    super('The chat model is not configured (OPENAI_API_KEY is empty)')
+    super('The chat model is not configured (neither ANTHROPIC_API_KEY nor OPENAI_API_KEY is set)')
     this.name = 'LlmUnavailableError'
   }
 }

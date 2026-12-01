@@ -13,10 +13,11 @@ describe('the caliper reader\'s answer', () => {
           { photo: 4, caliper: true, value: '0.067', unit: 'in', clear: true },
           { photo: 5, caliper: false, value: null, unit: null, clear: true },
           { photo: 6, caliper: true, value: '171', unit: 'mm', clear: true },
-          { photo: 7, caliper: true, value: '17.10', unit: 'mm', clear: true },
+          { photo: 7, caliper: true, value: '4.90', unit: 'mm', clear: true },
+          { photo: 8, caliper: true, value: '1.714', unit: 'mm', clear: true },
         ],
       },
-      8,
+      9,
     )
     expect(reads.map((read) => [read.valueMm, read.note])).toEqual([
       [1.71, null],
@@ -25,7 +26,8 @@ describe('the caliper reader\'s answer', () => {
       [null, 'shown in in'],
       [null, 'not a caliper reading'],
       [null, 'read as "171"'],
-      [null, 'read as 17.10 mm, outside slice thickness'],
+      [4.9, null],
+      [null, 'read as "1.714"'],
       [null, 'not read'],
     ])
   })

@@ -85,7 +85,7 @@ export async function runLoop(input: LoopInput): Promise<LoopResult> {
       rounds += 1
       const last = rounds === maxRounds
       const response = await withinBudget(
-        input.model({ messages, tools: last ? [] : offered, signal: controller.signal }),
+        input.model({ messages, tools: last ? [] : offered, toolDefinitions: offered, signal: controller.signal }),
         controller.signal,
       )
       if (response.toolCalls.length === 0 || last) {
@@ -94,7 +94,12 @@ export async function runLoop(input: LoopInput): Promise<LoopResult> {
         messages.push({ role: 'assistant', content: text })
         return done('answered', text)
       }
-      messages.push({ role: 'assistant', content: response.content, tool_calls: response.toolCalls })
+      messages.push({
+        role: 'assistant',
+        content: response.content,
+        tool_calls: response.toolCalls,
+        ...(response.providerContent !== undefined ? { providerContent: response.providerContent } : {}),
+      })
       for (const call of response.toolCalls) {
         const run = await withinBudget(runToolCall(input.ctx, input.tools, call), controller.signal)
         toolRuns.push(run)

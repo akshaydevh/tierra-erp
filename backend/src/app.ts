@@ -106,7 +106,7 @@ export type AppDeps = AgentDeps & {
   secureCookie?: boolean
   /** Country code for a 10-digit mobile number typed without one. Defaults to 91. */
   defaultCountryCode?: string
-  /** The computer-vision demo (a hairnet check on one webcam frame). Null or absent without OPENAI_API_KEY. */
+  /** The computer-vision demo (a hairnet check on one webcam frame). Null or absent without ANTHROPIC_API_KEY or OPENAI_API_KEY. */
   /** Receives weighments from the factory reader. Null or absent without PEELING_INGEST_KEY. */
   peeling?: PeelingIngest | null
   vision?: { model: string; checkHairnet: (image: Buffer, signal?: AbortSignal) => Promise<HairnetCheck> } | null
@@ -1530,7 +1530,7 @@ export function createApp(deps: AppDeps) {
   })
 
   app.post('/api/vision/hairnet', visionLimit, async (c) => {
-    if (!deps.vision) return c.json({ error: 'Computer vision is off: the server has no OPENAI_API_KEY' }, 503)
+    if (!deps.vision) return c.json({ error: 'Computer vision is off: the server has no ANTHROPIC_API_KEY or OPENAI_API_KEY' }, 503)
     const parsed = hairnetCheckSchema.safeParse(await c.req.json().catch(() => null))
     if (!parsed.success) return c.json({ error: parsed.error.issues[0]?.message ?? 'Send a webcam frame' }, 400)
     const image = Buffer.from(parsed.data.image.slice(JPEG_DATA_URL.length), 'base64')

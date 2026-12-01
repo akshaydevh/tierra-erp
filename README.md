@@ -72,7 +72,7 @@ Point the API at it with `EVOLUTION_URL=http://localhost:8081`. From inside Dock
 
 An admin opens Settings, starts pairing, and scans the QR. The connected account is Tierra Bot, the purchase-order agent.
 
-On a personal chat, and in Message Yourself, Tierra Bot reacts with 👀 and then replies. Replies come from `OPENAI_API_KEY` with tool calling (`OPENAI_AGENT_MODEL`, falling back to `OPENAI_MODEL`). The tools read the imported SAP data: sales orders, customer POs, invoices and e-way bills, stock, BOMs, production, purchasing, approvals and tasks. Every figure comes from a tool and is as of the SAP backup date.
+On a personal chat, and in Message Yourself, Tierra Bot reacts with 👀 and then replies. Replies come from Claude when `ANTHROPIC_API_KEY` is set (`CLAUDE_AGENT_MODEL`, default `claude-sonnet-5-5`), else from `OPENAI_API_KEY` with tool calling (`OPENAI_AGENT_MODEL`, falling back to `OPENAI_MODEL`). With the Anthropic key every model call moves to Claude: the photo readers (packets, the hairnet check, thickness calipers) use `CLAUDE_VISION_MODEL` and the PO reader `CLAUDE_MODEL` (both default `claude-haiku-5-5`); thinking is turned off where the model allows it, and effort is `CLAUDE_EFFORT` (readers, default low) and `CLAUDE_AGENT_EFFORT` (tool loop, default medium). TypeSafe calls are unchanged. The tools read the imported SAP data: sales orders, customer POs, invoices and e-way bills, stock, BOMs, production, purchasing, approvals and tasks. Every figure comes from a tool and is as of the SAP backup date.
 
 Who sees what is decided by the server, not the model. A linked Tierra account in a DM or on the desk gets every tool its role allows. A WhatsApp group linked to a customer only ever sees that customer's orders, invoices and dispatches, even when Alex writes there. An unlinked group or an unknown number gets no data; an unlinked group gets one line and the office gets a task to link it. In groups Tierra Bot answers when it is mentioned or when someone replies to one of its messages.
 
@@ -86,7 +86,7 @@ The same key lets TypeSafe make more cheap calls besides reading the admin's rep
 
 In groups, an @mention of the bot's number arrives as a WhatsApp LID. The first time an unknown LID is mentioned, the backend reads the group's members from Evolution to map LIDs to phone numbers.
 
-`npm run eval` (backend) asks the real model a set of questions kept outside the repo in `~/tierra-data/evals/cases.real.yaml` and reports pass or fail. It needs `OPENAI_API_KEY`.
+`npm run eval` (backend) asks the real model a set of questions kept outside the repo in `~/tierra-data/evals/cases.real.yaml` and reports pass or fail. It needs `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`, and uses whichever model the bot would.
 
 Tasks go to a role, not a person. Every new task is sent on WhatsApp to whoever holds that role. They finish it by replying *done* to the message or reacting 👍 to it, and the person who raised it is told.
 

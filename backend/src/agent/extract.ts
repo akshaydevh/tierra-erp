@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { ClaudeReadError, claudeRead, claudeReader, type ClaudeReaderEnv } from './claude'
 import { samplingParams, type ReasoningEffort } from './model-params'
 import {
   checkTotals,
@@ -31,7 +32,7 @@ export const MODEL_TIMEOUT_MS = 90_000
 /** Pages 3+ of a PO are standard terms. */
 export const PO_PAGES = 2
 
-export type ExtractEnv = {
+export type ExtractEnv = ClaudeReaderEnv & {
   openaiBaseUrl: string
   openaiApiKey: string
   openaiModel: string
@@ -198,6 +199,25 @@ const READER_PROMPT = [
 ].join(' ')
 
 async function askReader(env: ExtractEnv, text: string): Promise<string> {
+  const claude = claudeReader(env, 'text')
+  if (claude) {
+    try {
+      return await claudeRead(claude, {
+        model: claude.model,
+        effort: claude.effort,
+        system: READER_PROMPT,
+        parts: [{ type: 'text', text: text.slice(0, 20000) }],
+        maxTokens: 16000,
+        timeoutMs: MODEL_TIMEOUT_MS,
+      })
+    } catch (error) {
+      throw new ExtractError(
+        error instanceof ClaudeReadError && error.status
+          ? `The purchase order reader failed (${error.status}).`
+          : 'The purchase order reader did not answer.',
+      )
+    }
+  }
   let response: Response
   try {
     response = await fetch(`${env.openaiBaseUrl.replace(/\/$/, '')}/chat/completions`, {
@@ -226,7 +246,7 @@ async function askReader(env: ExtractEnv, text: string): Promise<string> {
 
 /** The LLM reader for any layout without a deterministic reader. Throws ExtractError. */
 export async function extractWithModel(text: string, env: ExtractEnv): Promise<ExtractedPo> {
-  if (!env.openaiApiKey) {
+  if (!env.openaiApiKey && !env.anthropicApiKey) {
     throw new ExtractError('This PO layout needs the AI reader, and no OpenAI key is configured.')
   }
   return toExtractedPo(parseModelJson(await askReader(env, text)))

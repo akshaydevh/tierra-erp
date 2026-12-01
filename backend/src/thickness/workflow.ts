@@ -27,7 +27,7 @@ export type ThicknessDeps = {
   store: ThicknessStore
   /** Null without TYPESAFE_API_KEY: the caption alone decides what a burst is. */
   classify: BurstClassifier | null
-  /** Null without OPENAI_API_KEY: bursts are noted but not read. */
+  /** Null without ANTHROPIC_API_KEY or OPENAI_API_KEY: bursts are noted but not read. */
   readCaliper: CaliperReader | null
 }
 
@@ -232,7 +232,7 @@ export async function processBurst(deps: AgentDeps, payload: BurstPayload): Prom
   if (!thickness.readCaliper) {
     check.status = 'unread'
     await thickness.store.saveCheck(check)
-    console.log(`thickness burst ${checkId}: no photo reader configured (OPENAI_API_KEY), not read`)
+    console.log(`thickness burst ${checkId}: no photo reader configured (ANTHROPIC_API_KEY or OPENAI_API_KEY), not read`)
     return
   }
 

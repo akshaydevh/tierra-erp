@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { asClaudeEffort, type ClaudeEffort } from './agent/claude'
 import { asReasoningEffort, type ReasoningEffort } from './agent/model-params'
 import { DEV_PASSWORD } from './db/seed-data'
 import type { BotMode } from './whatsapp/parse'
@@ -40,6 +41,18 @@ export type Env = {
   openaiReasoningEffort: ReasoningEffort
   /** Reasoning effort for agent turns without tools (tool turns on GPT-5.4+ always send none). Default low. */
   openaiAgentReasoningEffort: ReasoningEffort
+  /** Set: Claude answers instead of OpenAI everywhere (agent/claude.ts). Empty: the OPENAI_* settings apply. */
+  anthropicApiKey: string
+  /** The PO reader on Claude (CLAUDE_MODEL, default claude-haiku-5-5). */
+  claudeModel: string
+  /** The agent's tool loop on Claude (CLAUDE_AGENT_MODEL, default claude-sonnet-5-5). */
+  claudeAgentModel: string
+  /** Photos on Claude: packets, hairnet, thickness calipers (CLAUDE_VISION_MODEL, else CLAUDE_MODEL). */
+  claudeVisionModel: string
+  /** Claude effort for the readers (CLAUDE_EFFORT, default low). */
+  claudeEffort: ClaudeEffort
+  /** Claude effort for the tool loop (CLAUDE_AGENT_EFFORT, default medium). */
+  claudeAgentEffort: ClaudeEffort
   /** TypeSafe classifies unclear admin replies to a pending sales order. Empty: the OpenAI model does it. */
   typesafeApiKey: string
   /** Shared key the factory reader sends with peeling weighments. Empty: /ingest/peeling answers 503. */
@@ -128,6 +141,12 @@ export function loadEnv(): Env {
     openaiVisionModel: process.env.OPENAI_VISION_MODEL || process.env.OPENAI_MODEL || 'gpt-4o-mini',
     openaiReasoningEffort: asReasoningEffort(process.env.OPENAI_REASONING_EFFORT, 'low'),
     openaiAgentReasoningEffort: asReasoningEffort(process.env.OPENAI_AGENT_REASONING_EFFORT, 'low'),
+    anthropicApiKey: process.env.ANTHROPIC_API_KEY ?? '',
+    claudeModel: process.env.CLAUDE_MODEL || 'claude-haiku-5-5',
+    claudeAgentModel: process.env.CLAUDE_AGENT_MODEL || 'claude-sonnet-5-5',
+    claudeVisionModel: process.env.CLAUDE_VISION_MODEL || process.env.CLAUDE_MODEL || 'claude-haiku-5-5',
+    claudeEffort: asClaudeEffort(process.env.CLAUDE_EFFORT, 'low'),
+    claudeAgentEffort: asClaudeEffort(process.env.CLAUDE_AGENT_EFFORT, 'medium'),
     typesafeApiKey: process.env.TYPESAFE_API_KEY ?? '',
     peelingIngestKey: peelingKeyFrom(process.env.PEELING_INGEST_KEY),
     production,

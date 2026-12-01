@@ -31,13 +31,13 @@ async function main(): Promise<number> {
   const classify = createBurstClassifier(env)
   const read = createCaliperReader(env)
   if (!classify && !read) {
-    console.error('Neither TYPESAFE_API_KEY nor OPENAI_API_KEY is set (backend/.env or the environment); nothing was run.')
+    console.error('None of TYPESAFE_API_KEY, ANTHROPIC_API_KEY or OPENAI_API_KEY is set (backend/.env or the environment); nothing was run.')
     return 2
   }
   const dir = argValue('--dir') ?? join(process.cwd(), '..', 'Reference', 'whatsapp-knowledge-graph', 'thickness-eval')
   const albums = z.object({ albums: z.array(albumSchema) }).parse(JSON.parse(readFileSync(join(dir, 'expected.json'), 'utf8'))).albums
   const blind = process.argv.includes('--no-caption')
-  console.log(`Thickness eval: ${albums.length} albums from ${dir}; vision model ${env.openaiVisionModel}${blind ? '; captions withheld' : ''}\n`)
+  console.log(`Thickness eval: ${albums.length} albums from ${dir}; vision model ${env.anthropicApiKey ? env.claudeVisionModel : env.openaiVisionModel}${blind ? '; captions withheld' : ''}\n`)
 
   let jevRight = 0
   let jevAsked = 0

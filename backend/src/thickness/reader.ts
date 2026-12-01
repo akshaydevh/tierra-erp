@@ -1,9 +1,10 @@
 import { z } from 'zod'
+import { claudeRead, claudeReader, type ClaudeReaderEnv, type ReadPart } from '../agent/claude'
 import { samplingParams, type ReasoningEffort } from '../agent/model-params'
 
 // Reads the number on the digital caliper in each photo of a thickness album: one vision call for the whole album
-// (OPENAI_VISION_MODEL, gpt-6-luna live). It only copies what the display shows; a photo it cannot read clearly is
-// reported as unclear and left out of the numbers, never guessed.
+// (CLAUDE_VISION_MODEL with ANTHROPIC_API_KEY, else OPENAI_VISION_MODEL). It only copies what the display shows; a
+// photo it cannot read clearly is reported as unclear and left out of the numbers, never guessed.
 
 export type CaliperRead = {
   /** 1-based, in the order the photos were sent. */
@@ -17,7 +18,7 @@ export type CaliperRead = {
 
 export type CaliperReader = (photos: Buffer[]) => Promise<CaliperRead[]>
 
-export type CaliperEnv = {
+export type CaliperEnv = ClaudeReaderEnv & {
   openaiBaseUrl: string
   openaiApiKey: string
   openaiVisionModel: string
@@ -34,6 +35,9 @@ const PROMPT = [
   'You read photos from the quality team of a banana and tapioca chips factory.',
   'Each photo should show a digital caliper measuring the thickness of one slice or chip.',
   'For every photo, copy the number on the caliper display exactly as shown, with its decimal point (for example "1.71").',
+  'The display always shows three digits in millimetres: one digit, a decimal point, two digits (for example 1.74).',
+  'The decimal point after the first digit is small and can be faint, but it is always there: write the three digits you see with the point after the first.',
+  'Never add a fourth digit.',
   'Never guess: if any digit is blurred, cut off, hidden by glare, or the display is off, set clear to false and value to null.',
   'Return only JSON: {"readings":[{"photo":1,"caliper":true,"value":"1.71","unit":"mm","clear":true}]}, one entry per photo in order.',
   'caliper is false when the photo does not show a caliper reading. unit is "mm" or "in" as printed beside the number, or null.',
@@ -49,7 +53,8 @@ const entrySchema = z.object({
 
 const answerSchema = z.object({ readings: z.array(entrySchema.passthrough()).max(60) })
 
-const VALUE = /^\d{1,2}\.\d{1,3}$/
+/** The caliper shows d.dd mm. A third decimal is a misread (Claude Haiku once read 1.74 as "1.714"), not precision. */
+const VALUE = /^\d\.\d{2}$/
 
 /** One photo's entry as a reading: the value only when it is a clear caliper display in mm with a decimal point. */
 export function toCaliperRead(entry: z.infer<typeof entrySchema>): CaliperRead {
@@ -83,7 +88,32 @@ function jsonOf(content: string): unknown {
   return JSON.parse(trimmed.slice(start, end + 1)) as unknown
 }
 
+/** One request: "N photos, in order", then "Photo k:" before each photo. */
+function photoParts(photos: Buffer[]): ReadPart[] {
+  const parts: ReadPart[] = [{ type: 'text', text: `${photos.length} photos, in order.` }]
+  photos.forEach((photo, index) => {
+    parts.push({ type: 'text', text: `Photo ${index + 1}:` })
+    parts.push({ type: 'image', data: photo, mimeType: 'image/jpeg' })
+  })
+  parts.push({ type: 'text', text: 'Return only the JSON.' })
+  return parts
+}
+
 export function createCaliperReader(env: CaliperEnv): CaliperReader | null {
+  const claude = claudeReader(env, 'vision')
+  if (claude) {
+    return async (photos) => {
+      if (!photos.length) return []
+      const text = await claudeRead(claude, {
+        model: claude.model,
+        effort: claude.effort,
+        system: PROMPT,
+        parts: photoParts(photos),
+        timeoutMs: TIMEOUT_MS,
+      })
+      return toCaliperReads(jsonOf(text), photos.length)
+    }
+  }
   if (!env.openaiApiKey) return null
   return async (photos) => {
     if (!photos.length) return []

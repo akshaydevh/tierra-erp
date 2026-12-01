@@ -6,7 +6,7 @@ import { readPhoto } from './agent/packet-reader'
 import { checkHairnet } from './vision/hairnet'
 import { createApprovalIntent } from './agent/approval-intent'
 import { createCallClassifier, createPdfClassifier, createProceedClassifier } from './agent/classifiers'
-import { createChatModel } from './agent/llm'
+import { createAgentChatModel, usesClaude, visionModelName } from './agent/providers'
 import { createApp, type AppDeps } from './app'
 import { DrizzleStore } from './db/drizzle-store'
 import { migrate } from './db/migrate'
@@ -64,7 +64,7 @@ async function main() {
     readPurchaseOrder: (pdf) => readPurchaseOrder(pdf, env, pdfClassifier),
     readPhoto: (image, mimeType) => readPhoto(image, mimeType, env),
     dataBrief: () => dataBrief(sql, store),
-    chatModel: createChatModel(env),
+    chatModel: createAgentChatModel(env),
     approvalIntent: createApprovalIntent(env),
     callClassifier: createCallClassifier(env),
     proceedIntent: createProceedClassifier(env),
@@ -83,8 +83,8 @@ async function main() {
           saveStatus: (source, status) => savePeelingStatus(sql, source, status),
         }
       : null,
-    vision: env.openaiApiKey
-      ? { model: env.openaiVisionModel, checkHairnet: (image, signal) => checkHairnet(image, env, signal) }
+    vision: visionModelName(env)
+      ? { model: visionModelName(env) as string, checkHairnet: (image, signal) => checkHairnet(image, env, signal) }
       : null,
     thickness: {
       store: new PgThicknessStore(sql),
@@ -100,7 +100,7 @@ async function main() {
   }
   if (!worker) console.log('job worker is off (WORKER_ENABLED=0)')
   const server = serve({ fetch: app.fetch, port: env.port }, () => {
-    console.log(`tierra api listening on ${env.port} (${env.botMode} bot)`)
+    console.log(`tierra api listening on ${env.port} (${env.botMode} bot, ${usesClaude(env) ? `Claude: ${env.claudeAgentModel} / ${env.claudeVisionModel}` : 'OpenAI'})`)
   })
 
   let stopping = false

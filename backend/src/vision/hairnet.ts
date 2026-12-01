@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { ClaudeReadError, claudeRead, claudeReader, type ClaudeEffort } from '../agent/claude'
 import { samplingParams } from '../agent/model-params'
 import type { PhotoEnv } from '../agent/packet-reader'
 
@@ -107,8 +108,47 @@ export function toHairnetCheck(value: unknown): HairnetCheck {
   }
 }
 
+function parseCheck(content: string): HairnetCheck {
+  try {
+    return toHairnetCheck(JSON.parse(content.replace(/^```(?:json)?/i, '').replace(/```$/, '').trim()))
+  } catch (error) {
+    if (error instanceof HairnetCheckError) throw error
+    throw new HairnetCheckError('The vision model did not return JSON.')
+  }
+}
+
+async function checkHairnetOnClaude(
+  image: Buffer,
+  claude: { apiKey: string; model: string; effort: ClaudeEffort },
+  signal?: AbortSignal,
+): Promise<HairnetCheck> {
+  let content: string
+  try {
+    content = await claudeRead(claude, {
+      model: claude.model,
+      effort: claude.effort,
+      system: CHECK_PROMPT,
+      parts: [
+        { type: 'image', data: image, mimeType: 'image/jpeg' },
+        { type: 'text', text: 'Is the person wearing a hairnet? Return only the JSON.' },
+      ],
+      timeoutMs: HAIRNET_TIMEOUT_MS,
+      signal,
+    })
+  } catch (error) {
+    if (!(error instanceof ClaudeReadError)) throw new HairnetCheckError('The vision model did not answer.')
+    if (error.status === 429) throw new HairnetCheckError('The vision model is rate limited. Slow the live interval and try again.')
+    if (error.status) throw new HairnetCheckError(`The vision model failed (${error.status}).`)
+    if (error.message === 'Claude declined') throw new HairnetCheckError('The vision model declined to assess this frame.')
+    throw new HairnetCheckError(error.timedOut ? 'The vision model took too long to answer.' : 'The vision model did not answer.')
+  }
+  return parseCheck(content)
+}
+
 /** Checks one JPEG frame. Throws HairnetCheckError; `signal` stops the call when the browser gives up on it. */
 export async function checkHairnet(image: Buffer, env: PhotoEnv, signal?: AbortSignal): Promise<HairnetCheck> {
+  const claude = claudeReader(env, 'vision')
+  if (claude) return checkHairnetOnClaude(image, claude, signal)
   if (!env.openaiApiKey) throw new HairnetCheckError('No OpenAI key is configured, so frames cannot be checked.')
   const timeout = AbortSignal.timeout(HAIRNET_TIMEOUT_MS)
   let response: Response

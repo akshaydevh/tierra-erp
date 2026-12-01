@@ -28,7 +28,7 @@ import postgres from 'postgres'
 import { parse } from 'yaml'
 import { z } from 'zod'
 import type { AgentDeps } from '../agent/deps'
-import { createChatModel } from '../agent/llm'
+import { agentModelName, createAgentChatModel } from '../agent/providers'
 import { answerTurn } from '../agent/route'
 import { partyCardCodes, type Audience } from '../agent/scope'
 import { toolsFor } from '../agent/tools'
@@ -84,8 +84,8 @@ const noWhatsapp = new Proxy(
 
 async function main(): Promise<number> {
   const env = loadEnv()
-  if (!env.openaiApiKey) {
-    console.error('OPENAI_API_KEY is not set (backend/.env or the environment). The live eval needs the real model; nothing was run.')
+  if (!env.openaiApiKey && !env.anthropicApiKey) {
+    console.error('Neither ANTHROPIC_API_KEY nor OPENAI_API_KEY is set (backend/.env or the environment). The live eval needs the real model; nothing was run.')
     return 2
   }
   const casesFile = argValue('--cases') ?? process.env.EVAL_CASES ?? join(homedir(), 'tierra-data', 'evals', 'cases.real.yaml')
@@ -112,7 +112,7 @@ async function main(): Promise<number> {
     sapSql: sql,
     readPurchaseOrder: async () => ({ kind: 'not_po', reason: 'not used here' }),
     dataBrief: () => dataBrief(sql, store),
-    chatModel: createChatModel(env),
+    chatModel: createAgentChatModel(env),
     enqueue: async () => false,
     botMode: env.botMode,
     now: () => new Date(),
@@ -120,7 +120,7 @@ async function main(): Promise<number> {
   const accounts = await store.listAccountLinks()
   const runs: unknown[] = []
   let failed = 0
-  console.log(`Live eval: ${cases.length} case(s) from ${casesFile}, model ${env.openaiAgentModel}\n`)
+  console.log(`Live eval: ${cases.length} case(s) from ${casesFile}, model ${agentModelName(env)}\n`)
   try {
     for (const item of cases) {
       const { audience, speaker } = await audienceFor(item, accounts, sql)
@@ -174,7 +174,7 @@ async function main(): Promise<number> {
   const dir = join(homedir(), 'tierra-data', 'evals', 'runs')
   mkdirSync(dir, { recursive: true })
   const file = join(dir, `${new Date().toISOString().replace(/[:.]/g, '-')}.json`)
-  writeFileSync(file, JSON.stringify({ model: env.openaiAgentModel, cases: runs }, null, 2))
+  writeFileSync(file, JSON.stringify({ model: agentModelName(env), cases: runs }, null, 2))
   console.log(`\n${cases.length - failed}/${cases.length} passed. Transcripts: ${file}`)
   return failed > 0 ? 1 : 0
 }

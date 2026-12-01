@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { ClaudeReadError, claudeRead, claudeReader, type ClaudeReaderEnv } from './claude'
 import { samplingParams, type ReasoningEffort } from './model-params'
 
 /**
@@ -9,7 +10,7 @@ import { samplingParams, type ReasoningEffort } from './model-params'
 
 export const PHOTO_TIMEOUT_MS = 60_000
 
-export type PhotoEnv = {
+export type PhotoEnv = ClaudeReaderEnv & {
   openaiBaseUrl: string
   openaiApiKey: string
   /** OPENAI_VISION_MODEL, else OPENAI_MODEL: it has to accept images. */
@@ -114,8 +115,27 @@ function photoJson(content: string): unknown {
 
 /** Reads a photo (JPEG / PNG / WebP bytes). Throws PhotoReadError. */
 export async function readPhoto(image: Buffer, mimeType: string, env: PhotoEnv): Promise<PhotoRead> {
-  if (!env.openaiApiKey) throw new PhotoReadError('No OpenAI key is configured, so photos cannot be read.')
   const mime = /^image\/(jpeg|png|webp|gif)$/.test(mimeType) ? mimeType : 'image/jpeg'
+  const claude = claudeReader(env, 'vision')
+  if (claude) {
+    let content: string
+    try {
+      content = await claudeRead(claude, {
+        model: claude.model,
+        effort: claude.effort,
+        system: READER_PROMPT,
+        parts: [
+          { type: 'image', data: image, mimeType: mime },
+          { type: 'text', text: 'Read this photo.' },
+        ],
+        timeoutMs: PHOTO_TIMEOUT_MS,
+      })
+    } catch (error) {
+      throw new PhotoReadError(error instanceof ClaudeReadError && error.status ? `The photo reader failed (${error.status}).` : 'The photo reader did not answer.')
+    }
+    return toPhotoRead(photoJson(content))
+  }
+  if (!env.openaiApiKey) throw new PhotoReadError('No AI key is configured, so photos cannot be read.')
   let response: Response
   try {
     response = await fetch(`${env.openaiBaseUrl.replace(/\/$/, '')}/chat/completions`, {
