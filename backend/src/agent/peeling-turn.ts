@@ -36,5 +36,7 @@ export async function peelingGroupTurn(deps: AgentDeps, message: IncomingMessage
   }
   if (group.partyGroupId) return undefined
   if (onBrief) return null
+  // with "Agent enabled" the agent answers everything else
+  if (hasProcess(group, 'agent')) return undefined
   return sendBotText(deps, message, PEELING_GROUP_HELP)
 }

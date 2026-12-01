@@ -10,6 +10,11 @@ export const GROUP_PROCESSES = [
     description: 'While peeling is on, Tierra Bot posts the day so far each time the figures change: infeed, peel waste, stem, unmatured, and the infeed peeled by male and female peelers (kg). Anyone in the group can ask for peeling figures by naming Tierra Bot.',
   },
   {
+    id: 'agent',
+    label: 'Agent enabled',
+    description: 'Tierra Bot answers here when someone calls it (names it, @mentions it or replies to it). A member with a Tierra account gets the same answers as in a direct chat, limited to their role, and everyone in the group sees the reply. Members without an account get no business data. No effect in a group linked to a customer.',
+  },
+  {
     id: 'thickness_watch',
     label: 'Thickness readings (QC)',
     description: 'Tierra Bot saves the day\'s "Thickness for …" targets posted here and reads every RM / FG caliper album: the value in each photo, the average and the SD. It posts nothing in this group.',

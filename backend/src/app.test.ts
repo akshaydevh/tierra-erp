@@ -715,6 +715,55 @@ describe('tierra bot', () => {
     expect(await ctx.store.getWaGroup(GROUP)).toMatchObject({ subject: 'Acme Retail – Tierra demo', partyGroupId: null })
   })
 
+  describe('a group with "Agent enabled"', () => {
+    const called = (id: string, text: string, participant?: string) => ({
+      event: 'messages.upsert',
+      instance: 'tierra',
+      data: {
+        key: { id, remoteJid: GROUP, fromMe: false, ...(participant ? { participant } : {}) },
+        message: { extendedTextMessage: { text, contextInfo: { mentionedJid: ['919900000000@s.whatsapp.net'] } } },
+      },
+    })
+
+    it('answers a Tierra account with its own role, tells the model the group reads it, and raises no map task', async () => {
+      await ctx.store.saveWaGroup(GROUP, { subject: 'Tierra AI - (Beta)', processes: ['agent'] })
+      await ctx.store.saveRelation({ userId: 'usr_anju', phoneNumber: '919812345678' })
+      await post(called('ag-staff', 'free stock of Mom os 24g', '919812345678@s.whatsapp.net'))
+      expect(ctx.llm.calls).toBe(1)
+      expect(ctx.llm.system()).toContain('Anju, a Tierra team member (office)')
+      expect(ctx.llm.system()).toContain('answering in the WhatsApp group "Tierra AI - (Beta)", where every member reads your reply')
+      expect(ctx.llm.last()?.toolNames).toContain('free_stock')
+      expect(ctx.evolution.sent.at(-1)?.number).toBe(GROUP)
+      expect(ctx.store.tasks).toEqual([])
+    })
+
+    it('gives a member without a Tierra account no business data', async () => {
+      await ctx.store.saveWaGroup(GROUP, { subject: 'Tierra AI - (Beta)', processes: ['agent'] })
+      await post(called('ag-outsider', 'free stock of Mom os 24g'))
+      expect(ctx.llm.calls).toBe(1)
+      expect(ctx.llm.last()?.toolNames).toEqual([])
+      expect(ctx.llm.system()).toContain('not a Tierra account')
+      expect(ctx.store.tasks).toEqual([])
+    })
+
+    it('changes nothing in a group linked to a customer', async () => {
+      await ctx.mapGroup(GROUP)
+      await ctx.store.saveWaGroup(GROUP, { processes: ['agent'] })
+      await ctx.store.saveRelation({ userId: 'usr_anju', phoneNumber: '919812345678' })
+      await post(called('ag-customer', 'how many orders are open?', '919812345678@s.whatsapp.net'))
+      expect(ctx.llm.system()).toContain('WhatsApp group of the customer Alpha Snacks')
+      expect(ctx.llm.system()).not.toContain('Tierra team member')
+    })
+
+    it('lets the agent answer in a peeling group instead of the peeling help line', async () => {
+      await ctx.store.saveWaGroup(GROUP, { subject: 'Tierra AI - (Beta)', processes: ['peeling_brief', 'agent'] })
+      await ctx.store.saveRelation({ userId: 'usr_alex', phoneNumber: '919812345670' })
+      await post(called('ag-peeling', 'free stock of Mom os 24g', '919812345670@s.whatsapp.net'))
+      expect(ctx.llm.calls).toBe(1)
+      expect(ctx.evolution.sent.some((row) => row.text.includes('In this group I share peeling figures'))).toBe(false)
+    })
+  })
+
   it('treats a linked account in a mapped group as that customer, by name', async () => {
     await ctx.mapGroup(GROUP)
     await ctx.store.saveRelation({ userId: 'usr_anju', phoneNumber: '919812345678' })
@@ -1936,6 +1985,7 @@ describe('roles and sign-in', () => {
       groups: [{ id: GROUP, subject: 'Acme Retail – Tierra demo', size: 4, partyGroupId: null, sendSo: true, processes: [], inGroup: true }],
       processCatalogue: [
         expect.objectContaining({ id: 'peeling_brief', label: 'Peeling brief' }),
+        expect.objectContaining({ id: 'agent', label: 'Agent enabled' }),
         expect.objectContaining({ id: 'thickness_watch', label: 'Thickness readings (QC)' }),
         expect.objectContaining({ id: 'thickness_report', label: 'Thickness SD report' }),
       ],

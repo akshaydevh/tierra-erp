@@ -54,6 +54,11 @@ function audienceText(audience: Audience): string {
     return [
       `You are talking to ${audience.name}, a Tierra team member (${roleLabel(audience.role).toLowerCase()}).`,
       'They may see all of Tierra\'s SAP data the tools return.',
+      ...(audience.groupSubject !== undefined
+        ? [
+            `You are answering in the WhatsApp group${audience.groupSubject ? ` "${audience.groupSubject}"` : ''}, where every member reads your reply: give what was asked and no more, and for payroll, attendance and leave give totals only, never names or one person's pay.`,
+          ]
+        : []),
       ...(FINANCE_ROLES.includes(audience.role)
         ? []
         : [

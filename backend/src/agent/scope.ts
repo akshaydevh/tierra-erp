@@ -1,4 +1,5 @@
 import type { Store } from '../db/store'
+import { hasProcess } from '../domain/group-processes'
 import type { Role } from '../db/types'
 import { cardCodesForParty } from '../queries/masters'
 import { isNotImported } from '../queries/meta'
@@ -14,7 +15,14 @@ import { isGroupJid, type ChatKind } from '../whatsapp/parse'
  * - public: an unmapped group or an unknown number. No data at all.
  */
 export type Audience =
-  | { kind: 'internal'; userId: string; name: string; role: Role }
+  | {
+      kind: 'internal'
+      userId: string
+      name: string
+      role: Role
+      /** Set when the answer goes to a WhatsApp group with "Agent enabled": everyone there reads it. */
+      groupSubject?: string | null
+    }
   | {
       kind: 'party'
       partyGroupId: string
@@ -52,6 +60,13 @@ export async function buildAudience(
   if (input.chatKind === 'group' || isGroupJid(input.remoteJid)) {
     const group = await deps.store.getWaGroup(input.remoteJid)
     const party = group?.partyGroupId ? await deps.store.getPartyGroup(group.partyGroupId) : null
+    // "Agent enabled" (JP, 2026-12-01): in a group linked to no customer, a Tierra account gets its own role's
+    // answers, as in a direct chat; anyone else gets no business data. A customer's group keeps the customer scope.
+    if (!party && hasProcess(group, 'agent')) {
+      if (!input.speaker) return { kind: 'public', reason: 'unknown_sender' }
+      const { userId, name, role } = input.speaker
+      return { kind: 'internal', userId, name, role, groupSubject: group?.subject ?? null }
+    }
     if (!party) return { kind: 'public', reason: 'unmapped_group' }
     const pans = party.members.filter((member) => member.kind === 'pan').map((member) => member.value)
     const codes = party.members.filter((member) => member.kind === 'card_code').map((member) => member.value)
