@@ -1,0 +1,382 @@
+import type { AgentDeps } from '../agent/deps'
+import { knownGroup } from '../agent/groups'
+import { istToday } from '../agent/refs'
+import { ensureTierraPrefix, sendDm } from '../agent/send'
+import { hasProcess } from '../domain/group-processes'
+import { holderForRole } from '../domain/routing'
+import { isBotEcho } from '../whatsapp/brand'
+import { deliveryAddress, isGroupJid, withoutMedia, type IncomingMessage } from '../whatsapp/parse'
+import { JEV_FLOOR, type BurstClassifier, type BurstVerdict } from './classify'
+import { fitsTypesafe, preparePhoto, type PreparedPhoto } from './images'
+import type { CaliperReader } from './reader'
+import { alertText, reportText, type ReportInput } from './report'
+import { checkStats, needsAlert, MIN_READINGS } from './stats'
+import type { ThicknessCheck, ThicknessPost, ThicknessReading, ThicknessStore } from './store'
+import { captionStage, isThicknessCaption, parseTarget, type Stage } from './target'
+
+// Slice-thickness SD (agreed with JP 2026-12-01; Settings → WhatsApp groups):
+// - In a group with the thickness_watch process (Qc Dept by default), QC's "Thickness for …" post is saved as the
+//   day's target, and every photo (or thickness caption sent as text) is noted.
+// - Each post queues a burst job QUIET_MS later. The job of the sender's last post takes their recent posts as one
+//   burst: TypeSafe Jev looks at two photos and the caption (RM caliper reading, FG caliper reading, or other); when
+//   Jev is unsure or unavailable the caption decides. A thickness burst is read photo by photo by the vision model.
+// - The readings, average, SD and expected off-band share go to every group with the thickness_report process. When
+//   more than 5% of slices are expected off-band, the admin gets a DM.
+
+export type ThicknessDeps = {
+  store: ThicknessStore
+  /** Null without TYPESAFE_API_KEY: the caption alone decides what a burst is. */
+  classify: BurstClassifier | null
+  /** Null without OPENAI_API_KEY: bursts are noted but not read. */
+  readCaliper: CaliperReader | null
+}
+
+export const JOB_THICKNESS_BURST = 'thickness.burst'
+export const JOB_THICKNESS_SEND = 'thickness.send'
+export const JOB_THICKNESS_ALERT = 'thickness.alert'
+export const THICKNESS_REPORT_PURPOSE = 'thickness_report'
+export const THICKNESS_ALERT_PURPOSE = 'thickness_alert'
+
+/** A burst ends when the sender has posted nothing for this long. */
+export const QUIET_MS = 90_000
+/** How far back from the sender's last post a burst reaches. */
+export const WINDOW_MS = 20 * 60_000
+
+type BurstPayload = { groupJid: string; senderJid: string; messageId: string; receivedAt: string }
+
+function record(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null
+}
+
+/** WhatsApp's own timestamp for the message (seconds), when the webhook carries one. */
+export function messageTime(raw: unknown): Date | null {
+  const stamp = record(raw)?.messageTimestamp
+  const seconds = typeof stamp === 'number' ? stamp : typeof stamp === 'string' ? Number(stamp) : Number(record(stamp)?.low)
+  return Number.isFinite(seconds) && seconds > 0 ? new Date(seconds * 1000) : null
+}
+
+function pushName(raw: unknown): string | null {
+  const name = record(raw)?.pushName
+  return typeof name === 'string' && name.trim() ? name.trim().replace(/^~\s*/, '').slice(0, 80) : null
+}
+
+/**
+ * Called for every webhook message before the audience check: notes a target post, a photo or a thickness caption in
+ * a thickness_watch group. Never throws into the webhook.
+ */
+export async function noteThicknessPost(deps: AgentDeps, message: IncomingMessage): Promise<void> {
+  const thickness = deps.thickness
+  if (!thickness || !isGroupJid(message.remoteJid) || message.fromMe || message.control || message.reaction) return
+  const isPhoto = message.kind === 'image'
+  const text = message.text
+  if (!isPhoto && !(text && /thick/i.test(text))) return
+  if (isBotEcho(text)) return
+  const senderJid = message.participantAltJid ?? message.participantJid
+  if (!senderJid) return
+  try {
+    const group = await knownGroup(deps, message.remoteJid)
+    if (!hasProcess(group, 'thickness_watch')) return
+    const receivedAt = deps.now()
+    const postedAt = messageTime(message.raw) ?? receivedAt
+    if (!isPhoto) {
+      const target = parseTarget(text)
+      if (target) {
+        await thickness.store.saveTarget({
+          ...target,
+          id: message.id,
+          groupJid: message.remoteJid,
+          senderJid,
+          postedAt,
+          istDate: istToday(postedAt),
+          rawText: text ?? '',
+        })
+        return
+      }
+      if (!isThicknessCaption(text)) return
+    }
+    const saved = await thickness.store.savePost({
+      messageId: message.id,
+      groupJid: message.remoteJid,
+      senderJid,
+      senderName: pushName(message.raw),
+      postedAt,
+      receivedAt,
+      kind: isPhoto ? 'photo' : 'caption',
+      caption: text,
+      raw: isPhoto ? withoutMedia(message).raw : null,
+      checkId: null,
+    })
+    if (!saved) return
+    await deps.enqueue({
+      kind: JOB_THICKNESS_BURST,
+      payload: { groupJid: message.remoteJid, senderJid, messageId: message.id, receivedAt: receivedAt.toISOString() },
+      runAfter: new Date(receivedAt.getTime() + QUIET_MS),
+      idempotencyKey: `thickness-burst:${message.id}`,
+      maxAttempts: 3,
+    })
+  } catch (error) {
+    console.error('Could not note a thickness post', error)
+  }
+}
+
+/** The groups that get thickness reports: saved with the thickness_report process (there is no default). */
+async function reportGroups(deps: AgentDeps): Promise<string[]> {
+  return (await deps.store.listWaGroups()).filter((group) => hasProcess(group, 'thickness_report')).map((group) => group.jid)
+}
+
+/** Two photos for Jev: the first and the middle one that TypeSafe accepts. */
+function forJev(photos: Array<PreparedPhoto | null>): Buffer[] {
+  const usable = photos.filter((photo): photo is PreparedPhoto => Boolean(photo && fitsTypesafe(photo)))
+  if (usable.length <= 2) return usable.map((photo) => photo.jpeg)
+  return [usable[0], usable[Math.floor(usable.length / 2)]].map((photo) => photo.jpeg)
+}
+
+function jevStage(verdict: BurstVerdict | null): Stage | null {
+  if (!verdict || verdict.probability < JEV_FLOOR || verdict.choice === 'other') return null
+  return verdict.choice === 'rm_reading' ? 'rm' : 'fg'
+}
+
+const STAGE_LOOKS: Record<Stage, string> = { rm: 'raw slices (RM)', fg: 'fried chips (FG)' }
+
+/** The calendar day before a YYYY-MM-DD date. */
+function dayBefore(isoDate: string): string {
+  const date = new Date(`${isoDate}T00:00:00Z`)
+  date.setUTCDate(date.getUTCDate() - 1)
+  return date.toISOString().slice(0, 10)
+}
+
+function pickCaption(posts: ThicknessPost[]): string | null {
+  const captions = posts.map((post) => post.caption?.trim()).filter((caption): caption is string => Boolean(caption))
+  return captions.find((caption) => captionStage(caption)) ?? captions.find((caption) => isThicknessCaption(caption)) ?? captions[0] ?? null
+}
+
+/** The burst job: only the job of the sender's latest post runs the check. */
+export async function processBurst(deps: AgentDeps, payload: BurstPayload): Promise<void> {
+  const thickness = deps.thickness
+  if (!thickness) return
+  const { groupJid, senderJid } = payload
+  const latest = await thickness.store.latestReceivedAt(groupJid, senderJid)
+  // a later post from the same person has its own job, which takes this post along
+  if (!latest || latest.getTime() > new Date(payload.receivedAt).getTime()) return
+  const checkId = `tc-${payload.messageId}`
+  if (await thickness.store.getCheck(checkId)) return
+  const posts = await thickness.store.claimPosts(groupJid, senderJid, new Date(latest.getTime() - WINDOW_MS), checkId)
+  if (!posts.length) return
+
+  const photos = posts.filter((post) => post.kind === 'photo')
+  const caption = pickCaption(posts)
+  const times = posts.map((post) => post.postedAt.getTime())
+  const startedAt = new Date(Math.min(...times))
+  const istDate = istToday(startedAt)
+  const check: ThicknessCheck = {
+    id: checkId,
+    groupJid,
+    senderJid,
+    senderName: posts.find((post) => post.senderName)?.senderName ?? null,
+    istDate,
+    startedAt,
+    endedAt: new Date(Math.max(...times)),
+    status: 'not_thickness',
+    stage: null,
+    stageSource: null,
+    caption,
+    jevChoice: null,
+    jevProbability: null,
+    targetId: null,
+    target: null,
+    photos: photos.length,
+    skipped: 0,
+    stats: null,
+    reportText: null,
+    alertText: null,
+    readings: [],
+  }
+  if (!photos.length) {
+    await thickness.store.saveCheck(check)
+    return
+  }
+
+  const prepared: Array<PreparedPhoto | null> = []
+  for (const post of photos) {
+    try {
+      const media = await deps.evolution.downloadMedia(post.raw)
+      prepared.push(await preparePhoto(Buffer.from(media.base64, 'base64')))
+    } catch (error) {
+      console.error(`Could not download thickness photo ${post.messageId}`, error)
+      prepared.push(null)
+    }
+  }
+  // nothing came down (the gateway is away): let the job retry
+  if (prepared.every((photo) => photo === null)) throw new Error(`Could not download any photo of thickness burst ${checkId}`)
+
+  const fromCaption = captionStage(caption)
+  let verdict: BurstVerdict | null = null
+  const jevPhotos = forJev(prepared)
+  if (thickness.classify && jevPhotos.length) {
+    try {
+      verdict = await thickness.classify({ photos: jevPhotos, caption })
+    } catch (error) {
+      console.error('TypeSafe could not check a photo burst; the caption decides', error)
+    }
+  }
+  const fromJev = jevStage(verdict)
+  const stage = fromJev ?? fromCaption
+  check.jevChoice = verdict?.choice ?? null
+  check.jevProbability = verdict ? Math.round(verdict.probability * 1000) / 1000 : null
+  if (!stage) {
+    await thickness.store.saveCheck(check)
+    return
+  }
+  check.stage = stage
+  check.stageSource = fromJev ? 'jev' : 'caption'
+  if (!thickness.readCaliper) {
+    check.status = 'unread'
+    await thickness.store.saveCheck(check)
+    console.log(`thickness burst ${checkId}: no photo reader configured (OPENAI_API_KEY), not read`)
+    return
+  }
+
+  const usable = prepared.flatMap((photo, index) => (photo ? [{ photo, index }] : []))
+  const reads = await thickness.readCaliper(usable.map((item) => item.photo.jpeg))
+  const readings: ThicknessReading[] = photos.map((post, index) => ({
+    seq: index + 1,
+    messageId: post.messageId,
+    valueMm: null,
+    status: 'skipped',
+    note: 'could not be downloaded',
+    fileKey: null,
+  }))
+  usable.forEach((item, position) => {
+    const read = reads[position]
+    const reading = readings[item.index]
+    reading.valueMm = read?.valueMm ?? null
+    reading.status = read?.valueMm != null ? 'read' : read?.caliper ? 'skipped' : 'not_caliper'
+    reading.note = read?.valueMm != null ? null : (read?.note ?? 'not read')
+  })
+  if (!readings.some((reading) => reading.status !== 'not_caliper' && reading.note !== 'could not be downloaded')) {
+    // the reader found no caliper in any photo: not a thickness album after all
+    check.readings = readings
+    await thickness.store.saveCheck(check)
+    return
+  }
+  if (deps.files) {
+    for (const item of usable) {
+      const key = `thickness/${istDate}/${photos[item.index].messageId}.jpg`
+      try {
+        await deps.files.put(key, item.photo.jpeg, 'image/jpeg')
+        readings[item.index].fileKey = key
+      } catch (error) {
+        console.error(`Could not keep thickness photo ${key}`, error)
+      }
+    }
+  }
+
+  const latestTarget = await thickness.store.targetFor(groupJid, stage, check.endedAt)
+  // yesterday's target still shows (labelled), an older one is likely another brand's run
+  const target = latestTarget && latestTarget.istDate >= dayBefore(istDate) ? latestTarget : null
+  const stageTarget = target?.[stage] ?? null
+  const values = readings.filter((reading) => reading.status === 'read').map((reading) => reading.valueMm as number)
+  const stats = checkStats(values, stageTarget)
+  const group = await knownGroup(deps, groupJid)
+  const input: ReportInput = {
+    stage,
+    at: startedAt,
+    senderName: check.senderName,
+    istDate,
+    target: target ? { brands: target.brands, istDate: target.istDate } : null,
+    stageTarget,
+    values,
+    leftOut: readings.filter((reading) => reading.status !== 'read').map((reading) => ({ photo: reading.seq, note: reading.note ?? 'not read' })),
+    stats,
+    captionNote:
+      fromJev && fromCaption && fromJev !== fromCaption
+        ? `Caption said ${fromCaption.toUpperCase()}; the photos look like ${STAGE_LOOKS[fromJev]}, so this is counted as ${fromJev.toUpperCase()}.`
+        : null,
+  }
+  check.status = stats ? 'reported' : 'too_few'
+  check.targetId = target?.id ?? null
+  check.target = stageTarget
+  check.skipped = readings.filter((reading) => reading.status !== 'read').length
+  check.stats = stats
+  check.readings = readings
+  check.reportText = reportText(input)
+  // the alert needs today's band: against yesterday's target the brand may have changed
+  check.alertText = needsAlert(stats) && target?.istDate === istDate ? alertText({ ...input, groupName: group.subject }) : null
+  await thickness.store.saveCheck(check)
+
+  const groups = await reportGroups(deps)
+  if (!groups.length) console.log(`thickness check ${checkId}: no WhatsApp group has the thickness report process`)
+  const now = deps.now()
+  for (const jid of groups) {
+    await deps.enqueue({
+      kind: JOB_THICKNESS_SEND,
+      payload: { checkId, jid },
+      runAfter: now,
+      idempotencyKey: `thickness-send:${checkId}:${jid}`,
+      maxAttempts: 3,
+    })
+  }
+  if (check.alertText) {
+    await deps.enqueue({
+      kind: JOB_THICKNESS_ALERT,
+      payload: { checkId },
+      runAfter: now,
+      idempotencyKey: `thickness-alert:${checkId}`,
+      maxAttempts: 3,
+    })
+  }
+  if (values.length < MIN_READINGS) console.log(`thickness check ${checkId}: only ${values.length} readable photo(s)`)
+}
+
+async function sendReport(deps: AgentDeps, checkId: string, jid: string): Promise<void> {
+  const check = await deps.thickness?.store.getCheck(checkId)
+  if (!check?.reportText) return
+  const body = ensureTierraPrefix(check.reportText)
+  const sent = await deps.evolution.sendText(deliveryAddress(jid), body)
+  if (!sent.messageId) return
+  await deps.store.claimMessage({
+    evolutionMessageId: sent.messageId,
+    remoteJid: jid,
+    fromMe: true,
+    hasPdf: false,
+    body,
+    kind: 'text',
+    purpose: THICKNESS_REPORT_PURPOSE,
+    subjectType: 'thickness_check',
+    subjectId: checkId,
+    status: 'sent',
+  })
+}
+
+async function sendAlert(deps: AgentDeps, checkId: string): Promise<void> {
+  const check = await deps.thickness?.store.getCheck(checkId)
+  if (!check?.alertText) return
+  const admin = holderForRole(await deps.store.listAccountLinks(), 'admin')
+  if (!admin?.phoneNumber) {
+    console.log(`thickness check ${checkId}: no admin with a WhatsApp number to alert`)
+    return
+  }
+  await sendDm(deps, admin.phoneNumber, check.alertText, { purpose: THICKNESS_ALERT_PURPOSE, subjectType: 'thickness_check', subjectId: checkId })
+}
+
+/** Runs a thickness job; false when the kind is not one of them. */
+export async function runThicknessJob(deps: AgentDeps, kind: string, payload: Record<string, unknown>): Promise<boolean> {
+  if (kind === JOB_THICKNESS_BURST) {
+    await processBurst(deps, {
+      groupJid: String(payload.groupJid ?? ''),
+      senderJid: String(payload.senderJid ?? ''),
+      messageId: String(payload.messageId ?? ''),
+      receivedAt: String(payload.receivedAt ?? ''),
+    })
+    return true
+  }
+  if (kind === JOB_THICKNESS_SEND) {
+    await sendReport(deps, String(payload.checkId ?? ''), String(payload.jid ?? ''))
+    return true
+  }
+  if (kind === JOB_THICKNESS_ALERT) {
+    await sendAlert(deps, String(payload.checkId ?? ''))
+    return true
+  }
+  return false
+}

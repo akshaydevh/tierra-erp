@@ -1934,7 +1934,11 @@ describe('roles and sign-in', () => {
     const listed = await ctx.app.request('/api/whatsapp/groups', { headers: { cookie: admin } })
     expect(await listed.json()).toEqual({
       groups: [{ id: GROUP, subject: 'Acme Retail – Tierra demo', size: 4, partyGroupId: null, sendSo: true, processes: [], inGroup: true }],
-      processCatalogue: [expect.objectContaining({ id: 'peeling_brief', label: 'Peeling brief' })],
+      processCatalogue: [
+        expect.objectContaining({ id: 'peeling_brief', label: 'Peeling brief' }),
+        expect.objectContaining({ id: 'thickness_watch', label: 'Thickness readings (QC)' }),
+        expect.objectContaining({ id: 'thickness_report', label: 'Thickness SD report' }),
+      ],
     })
     ctx.evolution.failGroups = true
     const down = await ctx.app.request('/api/whatsapp/groups', { headers: { cookie: admin } })

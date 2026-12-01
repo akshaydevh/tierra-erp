@@ -11,6 +11,7 @@ import type { ApprovalIntentClassifier } from './approval-intent'
 import type { CallClassifier, ProceedClassifier } from './classifiers'
 import type { ChatModel } from './llm'
 import type { PhotoRead } from './packet-reader'
+import type { ThicknessDeps } from '../thickness/workflow'
 
 export type AgentDeps = {
   store: Store
@@ -41,4 +42,6 @@ export type AgentDeps = {
   erpnext?: Erpnext | null
   /** The tool loop's time budget; 40 s unless a test shortens it. */
   agentBudgetMs?: number
+  /** Slice-thickness SD from the QC group's caliper photos (thickness/workflow.ts). Absent: QC posts are not read. */
+  thickness?: ThicknessDeps | null
 }

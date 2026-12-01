@@ -1,12 +1,23 @@
 // Plant processes a WhatsApp group can take part in, chosen per group in Settings → WhatsApp groups.
 // A group whose processes were never saved (null) gets the defaults: the TIERRA ADMINISTRATION group, where the
-// peeling shed has always posted its figures, gets the peeling brief.
+// peeling shed has always posted its figures, gets the peeling brief; the Qc Dept group, where QC posts its caliper
+// photos, gets the thickness readings. The thickness report has no default: someone picks the group.
 
 export const GROUP_PROCESSES = [
   {
     id: 'peeling_brief',
     label: 'Peeling brief',
     description: 'While peeling is on, Tierra Bot posts the day so far each time the figures change: infeed, peel waste, stem, unmatured, and the infeed peeled by male and female peelers (kg). Anyone in the group can ask for peeling figures by naming Tierra Bot.',
+  },
+  {
+    id: 'thickness_watch',
+    label: 'Thickness readings (QC)',
+    description: 'Tierra Bot saves the day\'s "Thickness for …" targets posted here and reads every RM / FG caliper album: the value in each photo, the average and the SD. It posts nothing in this group.',
+  },
+  {
+    id: 'thickness_report',
+    label: 'Thickness SD report',
+    description: 'Each thickness check read from the QC group is posted here: the readings, average, SD, how many slices are outside the band and the share expected off-band. The admin gets a DM when more than 5% of slices are expected off-band.',
   },
 ] as const
 
@@ -20,12 +31,17 @@ export function isGroupProcess(value: string): value is GroupProcessId {
 
 /** The group the peeling brief goes to when nobody has chosen: its WhatsApp subject names Administration. */
 const ADMINISTRATION = /\badministration\b/i
+/** The group QC posts thickness albums in ("Qc Dept Tierra"). */
+const QC_DEPT = /\bqc\s*dept\b/i
 
 /** The processes a group takes part in: what was saved, or (never saved) the defaults for its subject. */
 export function groupProcesses(group: { subject: string | null; processes: string[] | null } | null | undefined): GroupProcessId[] {
   if (!group) return []
   if (group.processes) return group.processes.filter(isGroupProcess)
-  return group.subject && ADMINISTRATION.test(group.subject) ? ['peeling_brief'] : []
+  if (!group.subject) return []
+  if (ADMINISTRATION.test(group.subject)) return ['peeling_brief']
+  if (QC_DEPT.test(group.subject)) return ['thickness_watch']
+  return []
 }
 
 export function hasProcess(group: { subject: string | null; processes: string[] | null } | null | undefined, process: GroupProcessId): boolean {

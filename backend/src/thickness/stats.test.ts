@@ -1,0 +1,40 @@
+import { describe, expect, it } from 'vitest'
+import { checkStats, needsAlert, normalCdf } from './stats'
+
+const BAND_RM = { min: 1.5, max: 1.8, mean: 1.65 }
+
+describe('a thickness check', () => {
+  it('works out the 4 Nov 2026 Let\'s Try RM album (read from the caliper photos)', () => {
+    const stats = checkStats([1.66, 1.7, 1.62, 1.79, 1.64, 1.63, 1.66, 1.59, 1.64, 1.57], BAND_RM)
+    expect(stats).toEqual({ n: 10, mean: 1.65, sd: 0.061, min: 1.57, max: 1.79, outOfBand: 0, expectedOffPct: 1.4, offTarget: 0 })
+    expect(needsAlert(stats)).toBe(false)
+  })
+
+  it('flags an album whose spread is tight but whose average sits high (JP\'s sample, over 5%)', () => {
+    const stats = checkStats([1.65, 1.74, 1.76, 1.76, 1.71, 1.74, 1.71, 1.71, 1.63, 1.79], BAND_RM)
+    expect(stats).toMatchObject({ n: 10, mean: 1.72, sd: 0.05, outOfBand: 0, expectedOffPct: 5.4, offTarget: 0.07 })
+    expect(needsAlert(stats)).toBe(true)
+  })
+
+  it('counts readings outside the band', () => {
+    const stats = checkStats([1.44, 1.42, 1.46, 1.37, 1.34, 1.44, 1.3, 1.31, 1.39], { min: 1.1, max: 1.4, mean: 1.25 })
+    expect(stats).toMatchObject({ n: 9, mean: 1.386, sd: 0.059, outOfBand: 4, expectedOffPct: 40.4 })
+  })
+
+  it('has no band share with a single target value, and no target at all', () => {
+    expect(checkStats([1.6, 1.7, 1.8], { min: null, max: null, mean: 1.65 })).toMatchObject({ outOfBand: null, expectedOffPct: null, offTarget: 0.05 })
+    expect(checkStats([1.6, 1.7, 1.8], null)).toMatchObject({ outOfBand: null, expectedOffPct: null, offTarget: null })
+  })
+
+  it('needs three readings, and copes with identical ones', () => {
+    expect(checkStats([1.6, 1.7], BAND_RM)).toBeNull()
+    expect(checkStats([1.7, 1.7, 1.7], BAND_RM)).toMatchObject({ sd: 0, expectedOffPct: 0 })
+    expect(checkStats([1.9, 1.9, 1.9], BAND_RM)).toMatchObject({ sd: 0, expectedOffPct: 100, outOfBand: 3 })
+  })
+
+  it('uses the standard normal curve', () => {
+    expect(normalCdf(0)).toBeCloseTo(0.5, 6)
+    expect(normalCdf(1.96)).toBeCloseTo(0.975, 3)
+    expect(normalCdf(-1.96)).toBeCloseTo(0.025, 3)
+  })
+})

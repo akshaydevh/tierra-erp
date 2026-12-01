@@ -98,10 +98,12 @@ describe('when a brief is posted', () => {
 })
 
 describe('group processes', () => {
-  it('gives the Administration group the peeling brief until someone chooses', () => {
+  it('gives the Administration group the peeling brief, and Qc Dept the thickness readings, until someone chooses', () => {
     expect(groupProcesses({ subject: 'TIERRA ADMINISTRATION', processes: null })).toEqual(['peeling_brief'])
     expect(groupProcesses({ subject: 'TIERRA ADMINISTRATION', processes: [] })).toEqual([])
-    expect(groupProcesses({ subject: 'Qc Dept Tierra', processes: null })).toEqual([])
+    expect(groupProcesses({ subject: 'Qc Dept Tierra', processes: null })).toEqual(['thickness_watch'])
+    expect(groupProcesses({ subject: 'Qc Dept Tierra', processes: [] })).toEqual([])
+    expect(groupProcesses({ subject: 'Tierra - Production', processes: null })).toEqual([])
     expect(hasProcess({ subject: 'Qc Dept Tierra', processes: ['peeling_brief', 'retired_thing'] }, 'peeling_brief')).toBe(true)
     expect(groupProcesses({ subject: 'Qc Dept Tierra', processes: ['retired_thing'] })).toEqual([])
     expect(groupProcesses(null)).toEqual([])

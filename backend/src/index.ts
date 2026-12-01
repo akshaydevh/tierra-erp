@@ -15,6 +15,9 @@ import { seedIfEmpty } from './db/seed'
 import { loadEnv, type Env } from './env'
 import { dataBrief } from './queries/brief'
 import { startWorker } from './jobs/worker'
+import { createBurstClassifier } from './thickness/classify'
+import { createCaliperReader } from './thickness/reader'
+import { PgThicknessStore } from './thickness/store'
 import { requeueTaskNotices } from './tasks/notify'
 import { HttpEvolution } from './whatsapp/evolution'
 import { createFileStore, fileStoreWarning } from './files/store'
@@ -83,6 +86,11 @@ async function main() {
     vision: env.openaiApiKey
       ? { model: env.openaiVisionModel, checkHairnet: (image, signal) => checkHairnet(image, env, signal) }
       : null,
+    thickness: {
+      store: new PgThicknessStore(sql),
+      classify: createBurstClassifier(env),
+      readCaliper: createCaliperReader(env),
+    },
   }
   const app = createApp(deps)
   void pointWebhookHere(deps)

@@ -1,0 +1,240 @@
+import sharp from 'sharp'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
+import type { AgentDeps } from '../agent/deps'
+import { ensureTierraPrefix } from '../agent/send'
+import { MemoryStore } from '../db/memory'
+import { runDueJobs } from '../jobs/worker'
+import type { EvolutionClient } from '../whatsapp/evolution'
+import type { IncomingMessage } from '../whatsapp/parse'
+import type { BurstClassifier } from './classify'
+import type { CaliperRead, CaliperReader } from './reader'
+import { MemoryThicknessStore } from './store'
+import { noteThicknessPost } from './workflow'
+
+const QC = '120363000000002@g.us'
+const REPORT = '120363000000009@g.us'
+const OTHER = '120363000000005@g.us'
+const ANJALI = '919800000011@s.whatsapp.net'
+const ADMIN_PHONE = '919800000099'
+const T0 = new Date('2026-12-01T11:00:00+05:30')
+
+/** JP's sample RM album (1 Dec 2026). */
+const RM_VALUES = [1.65, 1.74, 1.76, 1.76, 1.71, 1.74, 1.71, 1.71, 1.63, 1.79]
+const TARGET_POST = "*Thickness for Let's try*\n\n_Targeted thickness_\n\nRM :  *1.5mm - 1.8mm*\nFG :   *1.2mm - 1.5mm*"
+
+let PHOTO_BASE64 = ''
+beforeAll(async () => {
+  PHOTO_BASE64 = (await sharp({ create: { width: 900, height: 1600, channels: 3, background: '#9a9a9a' } }).jpeg().toBuffer()).toString('base64')
+})
+
+const reads = (values: Array<number | null>): CaliperRead[] =>
+  values.map((value, index) => ({ photo: index + 1, caliper: true, valueMm: value, note: value === null ? 'not clear' : null }))
+
+async function setup(options: { classify?: BurstClassifier | null; read?: CaliperReader; reportGroup?: boolean } = {}) {
+  const store = new MemoryStore('hash')
+  const thickness = new MemoryThicknessStore()
+  const sent: Array<{ number: string; text: string }> = []
+  const clock = { now: new Date(T0) }
+  const evolution = {
+    fetchAllGroups: async () => [
+      { id: QC, subject: 'Qc Dept Tierra', size: 30 },
+      { id: REPORT, subject: 'Tierra Thickness SD', size: 4 },
+      { id: OTHER, subject: 'Tierra - Production', size: 40 },
+    ],
+    downloadMedia: vi.fn(async () => ({ base64: PHOTO_BASE64, mimeType: 'image/jpeg', fileName: 'photo.jpg' })),
+    sendText: async (number: string, text: string) => {
+      sent.push({ number, text })
+      return { messageId: `out-${sent.length}` }
+    },
+  } as unknown as EvolutionClient
+  const read = vi.fn(options.read ?? (async (photos: Buffer[]) => reads(RM_VALUES.slice(0, photos.length))))
+  const classify = options.classify === undefined ? vi.fn<BurstClassifier>(async () => ({ choice: 'rm_reading', probability: 0.95 })) : options.classify
+  const deps = {
+    store,
+    evolution,
+    sapSql: (() => []) as unknown as AgentDeps['sapSql'],
+    enqueue: async (job) => Boolean(await store.enqueueJob(job)),
+    botMode: 'dedicated',
+    now: () => clock.now,
+    thickness: { store: thickness, classify, readCaliper: read },
+  } as AgentDeps
+  if (options.reportGroup !== false) await store.saveWaGroup(REPORT, { subject: 'Tierra Thickness SD', processes: ['thickness_report'] })
+  const admin = (await store.listAccountLinks()).find((account) => account.role === 'admin')!
+  await store.saveRelation({ userId: admin.id, phoneNumber: ADMIN_PHONE })
+  return { deps, store, thickness, sent, clock, read, classify, evolution }
+}
+
+let counter = 0
+function post(text: string | null, options: { kind?: 'image' | 'text'; at?: Date; remoteJid?: string; sender?: string } = {}): IncomingMessage {
+  counter += 1
+  const at = options.at ?? T0
+  return {
+    id: `msg-${counter}`,
+    remoteJid: options.remoteJid ?? QC,
+    fromMe: false,
+    text,
+    quotedText: null,
+    quotedId: null,
+    quotedParticipant: null,
+    mentionedJids: [],
+    participantJid: '211234567890@lid',
+    participantAltJid: options.sender ?? ANJALI,
+    aliasJid: null,
+    control: false,
+    kind: options.kind ?? 'image',
+    reaction: null,
+    pdf: null,
+    raw: { key: { id: `msg-${counter}` }, pushName: '~ Anjali Suresh', messageTimestamp: Math.floor(at.getTime() / 1000), message: { imageMessage: {} } },
+    embeddedBase64: null,
+  }
+}
+
+/** QC sends an album: one message per photo, the caption on the last. */
+async function album(ctx: Awaited<ReturnType<typeof setup>>, count: number, caption: string | null, options: { remoteJid?: string } = {}) {
+  for (let index = 0; index < count; index += 1) {
+    ctx.clock.now = new Date(ctx.clock.now.getTime() + 1000)
+    await noteThicknessPost(ctx.deps, post(index === count - 1 ? caption : null, { at: new Date(T0.getTime() + 60_000), ...options }))
+  }
+}
+
+async function settle(ctx: Awaited<ReturnType<typeof setup>>) {
+  ctx.clock.now = new Date(ctx.clock.now.getTime() + 3 * 60_000)
+  await runDueJobs(ctx.deps, ctx.clock.now)
+}
+
+describe('slice-thickness SD from the QC group', () => {
+  it('saves the target, reads the RM album once, posts the report in the report group and alerts the admin', async () => {
+    const ctx = await setup()
+    await noteThicknessPost(ctx.deps, post(TARGET_POST, { kind: 'text' }))
+    await album(ctx, 10, 'RM Thickness')
+    await settle(ctx)
+
+    expect(ctx.read).toHaveBeenCalledTimes(1)
+    expect(ctx.read.mock.calls[0][0]).toHaveLength(10)
+    const [check] = [...ctx.thickness.checks.values()]
+    expect(check).toMatchObject({ status: 'reported', stage: 'rm', stageSource: 'jev', photos: 10, skipped: 0 })
+    expect(check.stats).toMatchObject({ n: 10, mean: 1.72, sd: 0.05, expectedOffPct: 5.4 })
+
+    const report = [
+      '*RM thickness* · 11:01 AM · Anjali Suresh',
+      "Target 1.5–1.8 mm (middle 1.65) · Let's try",
+      'Readings (10): 1.65 1.74 1.76 1.76 1.71 1.74 1.71 1.71 1.63 1.79',
+      'Average *1.72* · SD *0.05* · lowest 1.63 · highest 1.79',
+      'All 10 in band · about 5.4% of slices expected off-band ⚠️ · average 0.07 above the middle',
+    ].join('\n')
+    expect(ctx.sent.find((row) => row.number === REPORT)?.text).toBe(ensureTierraPrefix(report))
+    const alert = ctx.sent.find((row) => row.number === ADMIN_PHONE)?.text ?? ''
+    expect(alert).toContain('⚠️ *Thickness alert* · RM · 11:01 AM')
+    expect(alert).toContain('About 5.4% of slices are expected outside the band (alert above 5%).')
+    expect(alert).toContain('Posted by Anjali Suresh in Qc Dept Tierra.')
+    // nothing is posted in the QC group itself
+    expect(ctx.sent.some((row) => row.number === QC)).toBe(false)
+    expect(ctx.sent).toHaveLength(2)
+  })
+
+  it('does not alert when the expected off-band share is within 5%', async () => {
+    const ctx = await setup({ read: async () => reads([1.66, 1.7, 1.62, 1.79, 1.64, 1.63, 1.66, 1.59, 1.64, 1.57]) })
+    await noteThicknessPost(ctx.deps, post(TARGET_POST, { kind: 'text' }))
+    await album(ctx, 10, 'RM Thickness')
+    await settle(ctx)
+    expect(ctx.sent.map((row) => row.number)).toEqual([REPORT])
+    expect(ctx.sent[0].text).toContain('All 10 in band · about 1.4% of slices expected off-band')
+  })
+
+  it('shows yesterday\'s target labelled without alerting, and ignores an older one', async () => {
+    const yesterday = await setup()
+    await noteThicknessPost(yesterday.deps, post(TARGET_POST, { kind: 'text', at: new Date('2026-11-30T09:00:00+05:30') }))
+    await album(yesterday, 10, 'RM Thickness')
+    await settle(yesterday)
+    expect(yesterday.sent.map((row) => row.number)).toEqual([REPORT])
+    expect(yesterday.sent[0].text).toContain("Target 1.5–1.8 mm (middle 1.65) · Let's try · posted 30 Nov, none today")
+    expect(yesterday.sent[0].text).toContain('about 5.4% of slices expected off-band ⚠️')
+
+    const older = await setup()
+    await noteThicknessPost(older.deps, post(TARGET_POST, { kind: 'text', at: new Date('2026-11-28T09:00:00+05:30') }))
+    await album(older, 10, 'RM Thickness')
+    await settle(older)
+    expect(older.sent[0].text).toContain('No target posted yet, so the band is not checked.')
+  })
+
+  it('lets the caption decide when Jev is unsure or fails', async () => {
+    const unsure = await setup({ classify: async () => ({ choice: 'rm_reading', probability: 0.5 }) })
+    await album(unsure, 10, 'RM Thickness')
+    await settle(unsure)
+    expect([...unsure.thickness.checks.values()][0]).toMatchObject({ status: 'reported', stage: 'rm', stageSource: 'caption', jevProbability: 0.5 })
+
+    const failing = await setup({
+      classify: async () => {
+        throw new Error('TypeSafe down')
+      },
+    })
+    await album(failing, 10, 'FG thickness')
+    await settle(failing)
+    expect([...failing.thickness.checks.values()][0]).toMatchObject({ stage: 'fg', stageSource: 'caption', jevChoice: null })
+  })
+
+  it('counts a mislabelled album as what the photos show, and says so', async () => {
+    const ctx = await setup()
+    await noteThicknessPost(ctx.deps, post(TARGET_POST, { kind: 'text' }))
+    await album(ctx, 10, 'FG thickness')
+    await settle(ctx)
+    const report = ctx.sent.find((row) => row.number === REPORT)?.text ?? ''
+    expect(report).toContain('*RM thickness*')
+    expect(report).toContain('Caption said FG; the photos look like raw slices (RM), so this is counted as RM.')
+  })
+
+  it('reads an album posted without a caption when Jev recognises it', async () => {
+    const ctx = await setup({ classify: async () => ({ choice: 'fg_reading', probability: 0.92 }) })
+    await album(ctx, 10, null)
+    await settle(ctx)
+    expect([...ctx.thickness.checks.values()][0]).toMatchObject({ status: 'reported', stage: 'fg', stageSource: 'jev', caption: null })
+    expect(ctx.sent[0].text).toContain('No target posted yet, so the band is not checked.')
+  })
+
+  it('leaves other photos alone: no reading, no post', async () => {
+    const ctx = await setup({ classify: async () => ({ choice: 'other', probability: 0.9 }) })
+    await album(ctx, 2, 'P2 Airfill 58')
+    await settle(ctx)
+    expect(ctx.read).not.toHaveBeenCalled()
+    expect([...ctx.thickness.checks.values()][0]).toMatchObject({ status: 'not_thickness', photos: 2 })
+    expect(ctx.sent).toEqual([])
+  })
+
+  it('works out the numbers from the readable photos and says which were left out', async () => {
+    const ctx = await setup({ read: async () => reads([1.65, null, 1.76, 1.76, 1.71, 1.74, 1.71, 1.71, null, 1.79]) })
+    await album(ctx, 10, 'RM Thickness')
+    await settle(ctx)
+    const report = ctx.sent[0].text
+    expect(report).toContain('Readings (8): 1.65 1.76 1.76 1.71 1.74 1.71 1.71 1.79')
+    expect(report).toContain('Left out: photo 2 (not clear), photo 9 (not clear)')
+  })
+
+  it('posts a short note when fewer than three photos can be read', async () => {
+    const ctx = await setup({ read: async () => reads([1.65, null, 1.7, null, null]) })
+    await album(ctx, 5, 'RM Thickness')
+    await settle(ctx)
+    expect([...ctx.thickness.checks.values()][0]).toMatchObject({ status: 'too_few', stats: null })
+    expect(ctx.sent[0].text).toContain('Only 2 photos could be read (1.65 1.70), so no average or SD.')
+  })
+
+  it('ignores groups without the thickness readings process, and needs a report group to post', async () => {
+    const ctx = await setup()
+    await album(ctx, 10, 'RM Thickness', { remoteJid: OTHER })
+    await settle(ctx)
+    expect(ctx.thickness.posts.size).toBe(0)
+
+    const silent = await setup({ reportGroup: false })
+    await album(silent, 10, 'RM Thickness')
+    await settle(silent)
+    expect([...silent.thickness.checks.values()][0]).toMatchObject({ status: 'reported' })
+    expect(silent.sent.filter((row) => row.number !== ADMIN_PHONE)).toEqual([])
+  })
+
+  it('notes a webhook message once even when it is delivered twice', async () => {
+    const ctx = await setup()
+    const message = post('RM Thickness')
+    await noteThicknessPost(ctx.deps, message)
+    await noteThicknessPost(ctx.deps, message)
+    expect(ctx.thickness.posts.size).toBe(1)
+  })
+})

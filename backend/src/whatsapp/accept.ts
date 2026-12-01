@@ -3,6 +3,7 @@ import type { AgentDeps } from '../agent/handle-message'
 import { CONFIDENCE_FLOOR } from '../agent/classifiers'
 import { incomingJob } from '../jobs/worker'
 import { requeueTaskNotices } from '../tasks/notify'
+import { noteThicknessPost } from '../thickness/workflow'
 import { isBotEcho } from './brand'
 import { enrichIdentity, learnIdentities, learnParticipants, unmappedMentions } from './identity'
 import { resolvePeople } from './people'
@@ -130,6 +131,8 @@ export async function acceptWebhook(
 
   await learnIdentities(deps.store, event.message)
   let message = await enrichIdentity(deps.store, event.message)
+  // QC's thickness targets and caliper photos are read whether or not the bot was called (thickness/workflow.ts)
+  await noteThicknessPost(deps, message)
   const options = await audienceOptions(deps, message)
   let connection = await deps.store.getWhatsapp()
   let audience = audienceFor(message, connection.phoneNumber, options)
