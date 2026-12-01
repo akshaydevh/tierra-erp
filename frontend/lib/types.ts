@@ -31,7 +31,7 @@ export type AccountLink = {
 export const JOB_ACCESS_ROLES = ['manager', 'office'] as const
 export type JobAccessRole = (typeof JOB_ACCESS_ROLES)[number]
 
-/** A job role from Masters (`GET /api/job-roles`), e.g. Production head with manager access. */
+/** A job role from Settings → People (`GET /api/job-roles`), e.g. Production head with manager access. */
 export type JobRole = {
   id: string
   name: string

@@ -439,6 +439,12 @@ button.fchip { cursor: pointer; }
 .legend dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px 28px; margin: 14px 0 4px; }
 .legend dt { font-size: 13px; font-weight: 700; margin-bottom: 4px; }
 .legend dd { margin: 0; font-size: 12.5px; line-height: 1.55; color: var(--inksoft); }
+.addperson { display: flex; flex-direction: column; gap: 16px; }
+.addperson .field input, .addperson .field select { height: 40px; padding: 0 14px; }
+.addrole { display: grid; grid-template-columns: minmax(200px, 1fr) 200px auto; gap: 16px; align-items: end; padding: 18px 20px; }
+.addrole .field input, .addrole .field select { height: 40px; padding: 0 14px; }
+.settbl td.holders { font-size: 13.5px; color: var(--ink); }
+.settbl.roles td:last-child, .settbl.roles th:last-child { text-align: left; }
 .wacard { display: flex; flex-direction: column; gap: 16px; max-width: 720px; }
 .wastate { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .wastate b { font-size: 15px; letter-spacing: 0.01em; }
@@ -1046,6 +1052,7 @@ td .sub { font-weight: 400; }
   .settbl td:last-child { text-align: left; }
   .rowacts { justify-content: flex-start; min-height: 0; }
   .ftoggles { display: flex; flex-wrap: wrap; }
+  .addrole { grid-template-columns: 1fr; }
   .secside { justify-content: flex-start; }
   .facts { grid-template-columns: minmax(0, 1fr); }
   .search { flex: 1 1 100%; }

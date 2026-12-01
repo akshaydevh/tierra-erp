@@ -119,7 +119,7 @@ export function asJobAccessRole(value: string): JobAccessRole {
   throw new Error(`Unknown job access role ${value}`)
 }
 
-/** A job role from Masters, e.g. Production head with manager access. */
+/** A job role from Settings → People, e.g. Production head with manager access. */
 export type JobRole = {
   id: string
   name: string

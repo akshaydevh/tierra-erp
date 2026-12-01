@@ -31,7 +31,7 @@ export const bytea = customType<{ data: Buffer; driverData: Buffer }>({
   },
 })
 
-/** A job role added from Masters (Production head, Accountant). Its holders get access_role's rights. */
+/** A job role added in Settings → People (Production head, Accountant). Its holders get access_role's rights. */
 export const jobRoles = pgTable(
   'job_roles',
   {

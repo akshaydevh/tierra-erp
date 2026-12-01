@@ -132,7 +132,7 @@ export interface Store {
   updateUserRole(userId: string, role: Role): Promise<'ok' | 'not_found' | 'admin_taken'>
   /** Makes this user the admin and the current admin a manager, in one transaction. */
   transferAdmin(userId: string): Promise<'ok' | 'not_found'>
-  /** Job roles from Masters, by name. */
+  /** Job roles from Settings → People, by name. */
   listJobRoles(): Promise<JobRole[]>
   /** Adds a job role. Names are unique ignoring case. */
   createJobRole(input: { name: string; accessRole: JobAccessRole }): Promise<JobRole | 'name_taken'>

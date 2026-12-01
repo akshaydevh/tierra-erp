@@ -1,8 +1,6 @@
-import { api } from '@/lib/api'
-import type { Me } from '@/lib/types'
-import { PeoplePanel } from './people-panel'
+import { redirect } from 'next/navigation'
 
-export default async function MastersPage() {
-  const { user } = await api<{ user: Me }>('/api/auth/me')
-  return <PeoplePanel me={user} />
+/** People and roles moved to Settings → People (2026-12-01); old links land there. */
+export default function MastersPage() {
+  redirect('/settings?view=people')
 }

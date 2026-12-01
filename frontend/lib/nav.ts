@@ -25,7 +25,6 @@ export const navItems: NavItem[] = [
   { href: '/costing', label: 'Costing', icon: 'chart', roles: ['admin', 'manager'] },
   { href: '/payroll', label: 'Payroll and attendance', icon: 'users', roles: ['admin'] },
   { href: '/reports', label: 'Reports', icon: 'file' },
-  { href: '/masters', label: 'Masters', icon: 'books', group: 'System' },
 ]
 
 export function navFor(role: Role): NavItem[] {
