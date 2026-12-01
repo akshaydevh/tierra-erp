@@ -1,4 +1,4 @@
-# Tierra peeling reader. Started every 5 minutes by a scheduled task; one script does everything.
+# Tierra peeling reader. Started every 2 minutes by a scheduled task; one script does everything.
 #
 # Each run:
 #   1. Sends weighments added since the last run (SELECT only, from T_Trans_Final).
@@ -6,7 +6,7 @@
 #   3. Tells the backend its state: weighing PC on or off, how far it has got, its last error.
 #
 # The weighing PC is switched off after each day's peeling. That is normal, not an error: the reader notes
-# it once, then waits 5, 10, 15, 15... minutes between attempts, and carries on when the PC is back.
+# it once, then waits 2, 5, 10, 10... minutes between attempts, and carries on when the PC is back.
 # Its place is saved only after the backend confirms a batch, so nothing is lost or skipped.
 #
 # Settings: config.json. Secrets: secrets.bin (written by install.ps1). Place and health: state.json. Log: reader.log.
@@ -16,7 +16,7 @@ $logFile = Join-Path $dir 'reader.log'
 $stateFile = Join-Path $dir 'state.json'
 $started = Get-Date
 
-$PC_WAITS = @(5, 10, 15)        # minutes between attempts while the weighing PC or the backend does not answer
+$PC_WAITS = @(2, 5, 10)         # minutes between attempts while the weighing PC or the backend does not answer
 $AUTH_WAIT = 60                 # minutes after a refused password or key: only a person can fix that
 $HISTORY_BATCH = 500
 # The weighing software's own running number for a weighment. (S_No is empty on every row; Serial_No is a
@@ -234,8 +234,8 @@ try {
         }
         if ($sent -gt 0) { Log "sent $sent new rows, now at no. $($state.lastSNo)" }
 
-        # 2. Past weighments, for as long as this run's time budget allows.
-        $budget = 4
+        # 2. Past weighments, for as long as this run's time budget allows (1 minute: the next run starts 2 minutes later).
+        $budget = 1
         if ($config.historyMinutesPerRun) { $budget = [double]$config.historyMinutesPerRun }
         $old = 0
         while (-not $state.historyDone -and ((Get-Date) - $started).TotalMinutes -lt $budget) {

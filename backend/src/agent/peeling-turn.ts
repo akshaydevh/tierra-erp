@@ -9,7 +9,7 @@ import { sendBotText } from './outbox'
 
 /** What the bot says when it is called in a peeling-only group about something else. */
 export const PEELING_GROUP_HELP =
-  'In this group I share peeling figures. Ask "Tierra Bot, peeling status", "Tierra Bot, infeed today" or "Tierra Bot, peeling yesterday", and the peeling brief comes every hour while peeling is on.'
+  'In this group I share peeling figures. Ask "Tierra Bot, peeling status", "Tierra Bot, infeed today" or "Tierra Bot, peeling yesterday", and the peeling brief is posted here each time the figures change while peeling is on.'
 
 /**
  * A group turn in a group that takes the peeling brief. Like any group turn it only gets here when the bot was called:

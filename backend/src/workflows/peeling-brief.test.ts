@@ -1,24 +1,38 @@
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentDeps } from '../agent/deps'
 import { MemoryStore } from '../db/memory'
 import type { NewJob } from '../db/types'
 import type { EvolutionClient } from '../whatsapp/evolution'
 import { audienceFor, type IncomingMessage } from '../whatsapp/parse'
 import { isPeelingQuestion } from '../peeling/brief'
-import { JOB_PEELING_BRIEF, JOB_PEELING_BRIEF_SEND, peelingBriefGroups, peelingBriefTick, queuePeelingBriefSends } from './peeling-brief'
+import type { PeelingDay } from '../queries/peeling'
+import { JOB_PEELING_BRIEF, JOB_PEELING_BRIEF_SEND, peelingBriefGroups, peelingBriefTick, queuePeelingBriefSends, sendPeelingBrief } from './peeling-brief'
+
+/** The peeling scale as these tests set it: its last weighment and the day's figures. */
+const scale = vi.hoisted(() => ({ lastAt: null as string | null, infeedKg: 0 }))
+vi.mock('../queries/peeling', () => ({
+  lastWeighedAt: async () => scale.lastAt,
+  peelingDay: async (_sql: unknown, date: string): Promise<PeelingDay> => ({
+    date, firstDay: date, lastDay: date, count: 10, lastWeighedAt: scale.lastAt,
+    infeedKg: scale.infeedKg, wasteKg: 50, stemKg: 7, unmaturedKg: 1.5, otherKg: 0,
+    products: [], people: [], hours: [], reader: null,
+    categories: [{ id: 'c1', name: 'Female', people: 3, peelers: 3, count: 10, infeedKg: scale.infeedKg, wasteKg: 50, stemKg: 0, unmaturedKg: 0, otherKg: 0 }],
+  }),
+}))
+
+beforeEach(() => {
+  scale.lastAt = '2026-11-30T08:18:00+05:30'
+  scale.infeedKg = 100
+})
 
 const ADMIN = '120363000000001@g.us'
 const QC = '120363000000002@g.us'
 const LEFT = '120363000000003@g.us'
 
-/** A SQL client whose only answer is the peeling scale's last weighment. */
-function lastWeighment(at: string | null): AgentDeps['sapSql'] {
-  return Object.assign(async () => [{ at }], { unsafe: () => undefined }) as unknown as AgentDeps['sapSql']
-}
-
-function setup(options: { live?: Array<{ id: string; subject: string }> | 'down'; lastAt?: string | null; now?: string } = {}) {
+function setup(options: { live?: Array<{ id: string; subject: string }> | 'down'; now?: string } = {}) {
   const store = new MemoryStore('hash')
   const queued: NewJob[] = []
+  const sent: Array<{ number: string; text: string }> = []
   const live = options.live ?? [
     { id: ADMIN, subject: 'TIERRA ADMINISTRATION' },
     { id: QC, subject: 'Qc Dept Tierra' },
@@ -28,20 +42,24 @@ function setup(options: { live?: Array<{ id: string; subject: string }> | 'down'
       if (live === 'down') throw new Error('gateway down')
       return live.map((group) => ({ ...group, size: 10 }))
     },
+    sendText: async (number: string, text: string) => {
+      sent.push({ number, text })
+      return { messageId: `out-${sent.length}` }
+    },
   } as unknown as EvolutionClient
   const deps = {
     store,
     evolution,
-    sapSql: lastWeighment(options.lastAt ?? null),
+    sapSql: (() => []) as unknown as AgentDeps['sapSql'],
     enqueue: async (job: NewJob) => {
       if (queued.some((row) => row.idempotencyKey === job.idempotencyKey)) return false
       queued.push(job)
       return true
     },
     botMode: 'personal',
-    now: () => new Date(options.now ?? '2026-11-30T09:00:30+05:30'),
+    now: () => new Date(options.now ?? '2026-11-30T08:19:00+05:30'),
   } as unknown as AgentDeps
-  return { deps, store, queued }
+  return { deps, store, queued, sent }
 }
 
 function groupMessage(text: string, remoteJid = ADMIN): IncomingMessage {
@@ -52,7 +70,7 @@ function groupMessage(text: string, remoteJid = ADMIN): IncomingMessage {
   } as IncomingMessage
 }
 
-describe('the hourly peeling brief', () => {
+describe('the live peeling brief', () => {
   it('goes to the Administration group by default, and to any group given the process', async () => {
     const { deps, store } = setup()
     expect(await peelingBriefGroups(deps)).toEqual([{ jid: ADMIN, subject: 'TIERRA ADMINISTRATION' }])
@@ -70,23 +88,41 @@ describe('the hourly peeling brief', () => {
     expect((await peelingBriefGroups(down.deps)).map((group) => group.jid)).toEqual([LEFT])
   })
 
-  it('queues one brief an hour while peeling is live, and one send per group', async () => {
-    const { deps, queued } = setup({ lastAt: '2026-11-30T08:55:00+05:30' })
+  it('posts the first figures of the day, then only when they change as the brief prints them', async () => {
+    const { deps, queued } = setup()
     expect(await peelingBriefTick(deps)).toBe(true)
     expect(await peelingBriefTick(deps)).toBe(false)
-    expect(queued).toEqual([
-      expect.objectContaining({ kind: JOB_PEELING_BRIEF, payload: { date: '2026-11-30', hour: 9 }, idempotencyKey: 'peeling-brief:2026-11-30T09' }),
-    ])
-    await queuePeelingBriefSends(deps, { date: '2026-11-30', hour: 9 })
-    expect(queued.slice(1)).toEqual([
-      expect.objectContaining({ kind: JOB_PEELING_BRIEF_SEND, payload: { date: '2026-11-30', hour: 9, jid: ADMIN }, maxAttempts: 3 }),
-    ])
+    scale.infeedKg = 100.04 // the brief still reads 100.0 kg
+    expect(await peelingBriefTick(deps)).toBe(false)
+    scale.infeedKg = 135.5
+    expect(await peelingBriefTick(deps)).toBe(true)
+    expect(queued.map((job) => job.kind)).toEqual([JOB_PEELING_BRIEF, JOB_PEELING_BRIEF])
+    expect(queued.map((job) => (job.payload as { figures: { infeedKg: number } }).figures.infeedKg)).toEqual([100, 135.5])
+    expect(new Set(queued.map((job) => job.idempotencyKey)).size).toBe(2)
   })
 
-  it('queues nothing when nothing was weighed in the past hour', async () => {
-    const { deps, queued } = setup({ lastAt: '2026-11-30T07:40:00+05:30' })
+  it('posts nothing when nothing was weighed today', async () => {
+    scale.lastAt = '2026-11-29T18:10:00+05:30'
+    const { deps, queued } = setup()
     expect(await peelingBriefTick(deps)).toBe(false)
     expect(queued).toEqual([])
+  })
+
+  it('sends each new state to every group, timed when it was read, unless newer figures overtook it', async () => {
+    const { deps, queued, sent, store } = setup()
+    await peelingBriefTick(deps)
+    const state = queued[0]!.payload as Parameters<typeof queuePeelingBriefSends>[1]
+    await queuePeelingBriefSends(deps, state)
+    expect(queued.slice(1)).toEqual([expect.objectContaining({ kind: JOB_PEELING_BRIEF_SEND, payload: { ...state, jid: ADMIN }, maxAttempts: 3 })])
+    await sendPeelingBrief(deps, { ...state, jid: ADMIN })
+    expect(sent).toHaveLength(1)
+    expect(sent[0]!.text).toContain('Time: 8:19 AM')
+    expect(sent[0]!.text).toContain('Infeed: 100.0 kg')
+    expect(sent[0]!.text).toContain('Female: 100.0 kg')
+    expect((await store.findMessage('out-1'))?.purpose).toBe('peeling_brief')
+    scale.infeedKg = 180
+    await sendPeelingBrief(deps, { ...state, jid: ADMIN })
+    expect(sent).toHaveLength(1)
   })
 })
 

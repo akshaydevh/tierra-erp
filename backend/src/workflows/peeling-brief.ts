@@ -1,40 +1,54 @@
+import { createHash } from 'node:crypto'
 import type { AgentDeps } from '../agent/deps'
+import { istToday } from '../agent/refs'
 import { ensureTierraPrefix } from '../agent/send'
 import { groupProcesses } from '../domain/group-processes'
-import { briefFigures, briefText, dueBriefSlot, slotTime } from '../peeling/brief'
+import { briefFigures, briefKey, briefText, peelingLiveToday, type BriefFigures } from '../peeling/brief'
 import { isNotImported } from '../queries/meta'
 import { lastWeighedAt, peelingDay } from '../queries/peeling'
 import { deliveryAddress } from '../whatsapp/parse'
 
-// The hourly peeling brief (Settings → WhatsApp groups → Peeling brief; the Administration group by default).
-// The worker ticks every minute. While peeling is live (something weighed today within the past hour) each hour
-// gets one brief per group: the hour's job is queued once (its idempotency key), and it queues one send per group,
-// so a failed send is retried for that group alone.
+// The live peeling brief (Settings → WhatsApp groups → Peeling brief; the Administration group by default).
+// While peeling is on (something weighed today) the worker reads the day's figures every minute; the reader sends
+// every 2 minutes. Each new state of the figures, as the brief prints them, is posted once to every group with the
+// process: the state's job is queued once (its idempotency key is the state), and it queues one send per group, so a
+// failed send is retried for that group alone. A send that is overtaken by a newer state is dropped: the group gets
+// the newest figures, not a backlog.
 
 export const JOB_PEELING_BRIEF = 'peeling.brief'
 export const JOB_PEELING_BRIEF_SEND = 'peeling.brief.send'
 export const PEELING_BRIEF_PURPOSE = 'peeling_brief'
 
-type Slot = { date: string; hour: number }
+type BriefState = { figures: BriefFigures; key: string; at: string }
 
-const slotKey = (slot: Slot) => `${slot.date}T${String(slot.hour).padStart(2, '0')}`
+const stateId = (key: string) => createHash('sha1').update(key).digest('hex').slice(0, 16)
 
-/** One worker tick: queues this hour's brief when peeling is live. Returns whether it queued anything new. */
-export async function peelingBriefTick(deps: AgentDeps): Promise<boolean> {
+/** Today's figures as the brief shows them, or null when peeling is not live today. */
+async function currentState(deps: AgentDeps): Promise<BriefState | null> {
+  const now = deps.now()
   let last: string | null
   try {
     last = await lastWeighedAt(deps.sapSql)
   } catch (error) {
     // no peeling table yet (a fresh database): nothing to brief
-    if (isNotImported(error)) return false
+    if (isNotImported(error)) return null
     throw error
   }
-  const slot = dueBriefSlot(deps.now(), last)
-  if (!slot) return false
+  if (!peelingLiveToday(now, last)) return null
+  const day = await peelingDay(deps.sapSql, istToday(now))
+  if (!day.date || day.count === 0) return null
+  const figures = briefFigures({ ...day, date: day.date })
+  return { figures, key: briefKey(figures), at: now.toISOString() }
+}
+
+/** One worker tick: queues a brief when today's figures read differently from every state already queued. */
+export async function peelingBriefTick(deps: AgentDeps): Promise<boolean> {
+  const state = await currentState(deps)
+  if (!state) return false
   return deps.enqueue({
     kind: JOB_PEELING_BRIEF,
-    payload: slot,
-    idempotencyKey: `peeling-brief:${slotKey(slot)}`,
+    payload: state,
+    idempotencyKey: `peeling-brief:${state.figures.date}:${stateId(state.key)}`,
     maxAttempts: 1,
   })
 }
@@ -62,52 +76,57 @@ export async function peelingBriefGroups(deps: AgentDeps): Promise<Array<{ jid: 
     .map(({ jid, subject }) => ({ jid, subject }))
 }
 
-/** The hour's job: one send per group that takes the brief. */
-export async function queuePeelingBriefSends(deps: AgentDeps, slot: Slot): Promise<void> {
+/** A new state's job: one send per group that takes the brief. */
+export async function queuePeelingBriefSends(deps: AgentDeps, state: BriefState): Promise<void> {
   const groups = await peelingBriefGroups(deps)
   if (!groups.length) {
-    console.log(`peeling brief ${slotKey(slot)}: no WhatsApp group takes the peeling brief`)
+    console.log(`peeling brief ${state.figures.date}: no WhatsApp group takes the peeling brief`)
     return
   }
   for (const group of groups) {
     await deps.enqueue({
       kind: JOB_PEELING_BRIEF_SEND,
-      payload: { ...slot, jid: group.jid },
-      idempotencyKey: `peeling-brief:${slotKey(slot)}:${group.jid}`,
+      payload: { ...state, jid: group.jid },
+      idempotencyKey: `peeling-brief:${state.figures.date}:${stateId(state.key)}:${group.jid}`,
       maxAttempts: 3,
     })
   }
 }
 
 /**
- * Posts the brief in one group: the day so far, read when it is sent (everything weighed up to that moment), timed at
- * its hour.
+ * Posts one state in one group, timed when it was read. Dropped when the figures have moved on since: the newer
+ * state has its own sends.
  */
-export async function sendPeelingBrief(deps: AgentDeps, slot: Slot & { jid: string }): Promise<void> {
-  const day = await peelingDay(deps.sapSql, slot.date)
-  if (!day.date || day.count === 0) return
-  const body = ensureTierraPrefix(briefText(briefFigures({ ...day, date: day.date }), slotTime(slot)))
-  const sent = await deps.evolution.sendText(deliveryAddress(slot.jid), body)
+export async function sendPeelingBrief(deps: AgentDeps, state: BriefState & { jid: string }): Promise<void> {
+  const now = await currentState(deps)
+  if (!now || now.key !== state.key) return
+  const body = ensureTierraPrefix(briefText(state.figures, new Date(state.at)))
+  const sent = await deps.evolution.sendText(deliveryAddress(state.jid), body)
   if (!sent.messageId) return
   await deps.store.claimMessage({
     evolutionMessageId: sent.messageId,
-    remoteJid: slot.jid,
+    remoteJid: state.jid,
     fromMe: true,
     hasPdf: false,
     body,
     kind: 'text',
     purpose: PEELING_BRIEF_PURPOSE,
     subjectType: PEELING_BRIEF_PURPOSE,
-    subjectId: slotKey(slot),
+    subjectId: `${state.figures.date}:${stateId(state.key)}`,
     status: 'sent',
   })
 }
 
+function briefState(payload: Record<string, unknown>): BriefState {
+  return { figures: payload.figures as BriefFigures, key: String(payload.key ?? ''), at: String(payload.at ?? '') }
+}
+
 /** Runs a peeling-brief job; false when the kind is not one of them. */
 export async function runPeelingJob(deps: AgentDeps, kind: string, payload: Record<string, unknown>): Promise<boolean> {
-  const slot = { date: String(payload.date ?? ''), hour: Number(payload.hour ?? -1) }
-  if (kind === JOB_PEELING_BRIEF) await queuePeelingBriefSends(deps, slot)
-  else if (kind === JOB_PEELING_BRIEF_SEND) await sendPeelingBrief(deps, { ...slot, jid: String(payload.jid ?? '') })
-  else return false
+  if (kind !== JOB_PEELING_BRIEF && kind !== JOB_PEELING_BRIEF_SEND) return false
+  // a job queued by the earlier hourly brief carries no figures: nothing to post
+  if (!payload.figures || !payload.key) return true
+  if (kind === JOB_PEELING_BRIEF) await queuePeelingBriefSends(deps, briefState(payload))
+  else await sendPeelingBrief(deps, { ...briefState(payload), jid: String(payload.jid ?? '') })
   return true
 }

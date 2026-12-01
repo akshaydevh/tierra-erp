@@ -126,19 +126,21 @@ export async function peelingReply(sql: SapSql, text: string, now: Date): Promis
   return last.text ? `${nothing} The last day with peeling was ${briefDate(brief.lastDay)}:\n\n${last.text}` : nothing
 }
 
-/** The hour a brief is due for: peeling is live when something was weighed today in the hour before this one began. */
-export function dueBriefSlot(now: Date, lastWeighed: string | null): { date: string; hour: number } | null {
-  if (!lastWeighed) return null
-  const weighed = new Date(lastWeighed)
-  const today = istToday(now)
-  if (istToday(weighed) !== today || weighed.getTime() > now.getTime() + 5 * 60_000) return null
-  const hour = Number(new Intl.DateTimeFormat('en-GB', { hour: '2-digit', hourCycle: 'h23', timeZone: IST }).format(now))
-  const slotStart = new Date(`${today}T${String(hour).padStart(2, '0')}:00:00+05:30`)
-  return weighed.getTime() >= slotStart.getTime() - 60 * 60_000 ? { date: today, hour } : null
+/** Peeling is live today: the latest weighment at the scale is from today (India time). */
+export function peelingLiveToday(now: Date, lastWeighed: string | null): boolean {
+  return Boolean(lastWeighed) && istToday(new Date(lastWeighed!)) === istToday(now)
 }
 
-/** The moment a slot stands for (14:00 India time on its day). */
-export function slotTime(slot: { date: string; hour: number }): Date {
-  return new Date(`${slot.date}T${String(slot.hour).padStart(2, '0')}:00:00+05:30`)
+/**
+ * The figures as the brief prints them (0.1 kg), one line: two states with the same key read the same in the group,
+ * so a change smaller than the brief shows posts nothing.
+ */
+export function briefKey(figures: BriefFigures): string {
+  // rounded the way kg() rounds for the brief, so the key changes exactly when the text does
+  const tenth = new Intl.NumberFormat('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1, useGrouping: false })
+  const shown = (value: number | null) => (value === null ? '-' : tenth.format(value))
+  return [figures.date, figures.infeedKg, figures.wasteKg, figures.stemKg, figures.unmaturedKg, figures.maleKg, figures.femaleKg]
+    .map((value) => (typeof value === 'string' ? value : shown(value)))
+    .join('|')
 }
 

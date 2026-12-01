@@ -11,8 +11,8 @@ import type { Me, PeelingCategoriesResponse, PeelingCategoryDay, PeelingKg, Peel
 import { CategoryPanel } from './category-panel'
 
 const PATH = '/peeling'
-/** The reader checks in every 5 to 15 minutes; quiet for longer than this means it has stopped. */
-const STALE_MINUTES = 40
+/** The reader checks in every 2 minutes, or every 10 while the weighing PC is off; quiet for longer than this means it has stopped. */
+const STALE_MINUTES = 20
 
 type Product = PeelingResponse['products'][number]
 type Hour = PeelingResponse['hours'][number]
@@ -124,7 +124,7 @@ function ReaderLine({ data }: { data: PeelingResponse }) {
         ) : (
           <>
             <b>Weighing PC on</b>
-            <span className="asofsub"> · reader checked in {time(reader.lastSeenAt)}, sends every 5 minutes</span>
+            <span className="asofsub"> · reader checked in {time(reader.lastSeenAt)}, sends every 2 minutes</span>
           </>
         )}
         {reader.lastError ? <span className="asofsub"> · {reader.lastError}</span> : null}

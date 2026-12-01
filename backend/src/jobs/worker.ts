@@ -17,7 +17,7 @@ export type WorkerOptions = {
   reapMs?: number
   /** How often the worker looks for a new SAP import to catch up with (TSO links, absorbed receipts). 0: never. */
   sapSyncMs?: number
-  /** How often the worker checks whether this hour's peeling brief is due. 0: never. */
+  /** How often the worker reads today's peeling figures for a change to post. 0: never. */
   peelingBriefMs?: number
 }
 
@@ -154,7 +154,7 @@ export function startWorker(deps: AgentDeps, options: WorkerOptions = {}): Worke
     ...(options.peelingBriefMs === 0
       ? []
       : [
-          // the hourly peeling brief, while peeling is live (workflows/peeling-brief.ts)
+          // the live peeling brief: a post for every change while peeling is on (workflows/peeling-brief.ts)
           repeat('peeling-brief', options.peelingBriefMs ?? PEELING_BRIEF_CHECK_MS, async () => {
             await peelingBriefTick(deps)
             return false

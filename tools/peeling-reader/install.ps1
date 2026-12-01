@@ -2,7 +2,7 @@
 #   powershell -ExecutionPolicy Bypass -File install.ps1
 # The backend address is fixed at the top of this file.
 # It asks for the database password and the backend key (typed hidden, never shown or logged),
-# copies the reader to C:\ProgramData\TierraPeeling, and adds a scheduled task that runs it every 5 minutes.
+# copies the reader to C:\ProgramData\TierraPeeling, and adds a scheduled task that runs it every 2 minutes.
 # To remove everything: uninstall.ps1
 param(
     # The Tierra backend. Change this one line if the address ever changes.
@@ -59,7 +59,7 @@ Copy-Item (Join-Path $here 'reader.ps1') $target -Force
 Copy-Item (Join-Path $here 'uninstall.ps1') $target -Force
 @{
     sqlServer = $SqlServer; database = $Database; sqlUser = $SqlUser
-    backendUrl = $BackendUrl; source = 'peeling-area'; batchSize = 200; maxBatchesPerRun = 10; historyMinutesPerRun = 4
+    backendUrl = $BackendUrl; source = 'peeling-area'; batchSize = 200; maxBatchesPerRun = 10; historyMinutesPerRun = 1
 } | ConvertTo-Json | Set-Content (Join-Path $target 'config.json') -Encoding UTF8
 
 Add-Type -AssemblyName System.Security
@@ -68,10 +68,10 @@ $sealed = [Security.Cryptography.ProtectedData]::Protect([Text.Encoding]::UTF8.G
 [IO.File]::WriteAllBytes((Join-Path $target 'secrets.bin'), $sealed)
 
 $run = "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $target\reader.ps1"
-& schtasks /Create /TN $task /SC MINUTE /MO 5 /RU SYSTEM /RL HIGHEST /TR $run /F | Out-Null
+& schtasks /Create /TN $task /SC MINUTE /MO 2 /RU SYSTEM /RL HIGHEST /TR $run /F | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Could not create the scheduled task.' }
 & schtasks /Run /TN $task | Out-Null
 
 Start-Sleep -Seconds 8
-Write-Host "Installed in $target. The task '$task' runs every 5 minutes. Log so far:"
-if (Test-Path "$target\reader.log") { Get-Content "$target\reader.log" -Tail 5 } else { Write-Host '  (no log yet; look again in 5 minutes)' }
+Write-Host "Installed in $target. The task '$task' runs every 2 minutes. Log so far:"
+if (Test-Path "$target\reader.log") { Get-Content "$target\reader.log" -Tail 5 } else { Write-Host '  (no log yet; look again in 2 minutes)' }

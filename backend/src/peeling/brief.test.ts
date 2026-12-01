@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { PeelingCategoryDay, PeelingDay } from '../queries/peeling'
-import { askedDay, briefFigures, briefText, dueBriefSlot, isPeelingQuestion, slotTime } from './brief'
+import { askedDay, briefFigures, briefKey, briefText, isPeelingQuestion, peelingLiveToday } from './brief'
 import { groupProcesses, hasProcess } from '../domain/group-processes'
 
 const category = (id: string | null, name: string, infeedKg: number, peelers = 5): PeelingCategoryDay => ({
@@ -77,23 +77,23 @@ describe('peeling questions', () => {
   })
 })
 
-describe('when a brief is due', () => {
+describe('when a brief is posted', () => {
   const ist = (time: string) => new Date(`2026-11-30T${time}+05:30`)
 
-  it('posts as soon as peeling goes live, then once an hour while weighments keep coming', () => {
-    expect(dueBriefSlot(ist('08:20:00'), ist('08:18:00').toISOString())).toEqual({ date: '2026-11-30', hour: 8 })
-    expect(dueBriefSlot(ist('09:00:30'), ist('08:55:00').toISOString())).toEqual({ date: '2026-11-30', hour: 9 })
-    expect(slotTime({ date: '2026-11-30', hour: 9 }).toISOString()).toBe(ist('09:00:00').toISOString())
+  it('only while peeling is live: something weighed today', () => {
+    expect(peelingLiveToday(ist('08:20:00'), ist('08:18:00').toISOString())).toBe(true)
+    expect(peelingLiveToday(ist('20:00:00'), ist('18:10:00').toISOString())).toBe(true)
+    expect(peelingLiveToday(ist('00:30:00'), new Date('2026-11-29T23:50:00+05:30').toISOString())).toBe(false)
+    expect(peelingLiveToday(ist('10:00:00'), null)).toBe(false)
   })
 
-  it('posts one last brief the hour after peeling stops, then nothing', () => {
-    expect(dueBriefSlot(ist('19:00:10'), ist('18:10:00').toISOString())).toEqual({ date: '2026-11-30', hour: 19 })
-    expect(dueBriefSlot(ist('20:00:10'), ist('18:10:00').toISOString())).toBeNull()
-  })
-
-  it('needs a weighment today', () => {
-    expect(dueBriefSlot(ist('00:30:00'), new Date('2026-11-29T23:50:00+05:30').toISOString())).toBeNull()
-    expect(dueBriefSlot(ist('10:00:00'), null)).toBeNull()
+  it('each time the figures change as the brief prints them, not for a change it cannot show', () => {
+    const base = briefFigures(day([category('c1', 'Male', 820.5), category('c2', 'Female', 1525.1)]))
+    expect(briefKey(base)).toBe('2026-11-30|2345.6|1234.5|210.0|12.3|820.5|1525.1')
+    expect(briefKey({ ...base, infeedKg: 2345.62 })).toBe(briefKey(base))
+    expect(briefKey({ ...base, infeedKg: 2361.2 })).not.toBe(briefKey(base))
+    expect(briefKey({ ...base, unmaturedKg: 14 })).not.toBe(briefKey(base))
+    expect(briefKey({ ...base, maleKg: null })).not.toBe(briefKey(base))
   })
 })
 
