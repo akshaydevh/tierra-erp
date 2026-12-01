@@ -394,10 +394,55 @@ td .sub { font-size: 12px; color: var(--inksoft); margin-top: 2px; }
 .rel.withrole { grid-template-columns: minmax(160px, 1fr) 140px minmax(180px, 260px) auto; }
 .rel b { display: block; font-size: 14px; font-weight: 700; }
 .relname { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-/* a WhatsApp group's plant processes (Settings → WhatsApp groups) */
-.procs { border: 0; padding: 0; margin: 8px 0 0; display: flex; flex-wrap: wrap; gap: 6px 14px; }
-.procs .proc { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
-.procs .proc input { width: auto; height: auto; margin: 0; }
+/* Settings: one tab at a time (WhatsApp · People · WhatsApp groups · Customers), tables that line up */
+.settings { display: flex; flex-direction: column; gap: 24px; width: 100%; max-width: 1180px; }
+.settings > .tabs { align-self: flex-start; }
+.settings .sechead { align-items: flex-start; }
+.settings .sechead p { max-width: 80ch; }
+.settbl td { vertical-align: top; padding: 14px 20px; }
+.settbl td:last-child, .settbl th:last-child { text-align: right; }
+.settbl tbody tr:hover { background: transparent; }
+.settbl tr.dirty td { background: #fbfaf3; }
+.settbl tr.dirty td:first-child { box-shadow: inset 3px 0 0 var(--amber); }
+.settbl select, .settbl input[type='tel'] {
+  width: 100%; height: 38px; padding: 0 12px; background: var(--paper);
+  border: 1px solid var(--line); border-radius: 8px; font-size: 14px; font-weight: 500; color: var(--ink);
+}
+.settbl select:focus, .settbl input:focus { outline: none; border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); }
+.settbl select:disabled, .settbl input:disabled { opacity: 0.6; }
+.settbl .gname { font-size: 14px; font-weight: 700; }
+.settbl .sub.warn { color: var(--amber); font-weight: 600; }
+.settbl .formerror { margin-top: 6px; }
+.rowacts { display: inline-flex; gap: 8px; justify-content: flex-end; align-items: center; min-height: 38px; }
+.btn-pri.sm, .btn-sec.sm, .btn-danger.sm { height: 34px; padding: 0 14px; font-size: 13px; border-radius: 8px; }
+.inlinechk { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 12.5px; font-weight: 500; color: var(--inksoft); cursor: pointer; }
+.inlinechk input { width: 15px; height: 15px; margin: 0; accent-color: var(--accent); }
+/* a group's bot features: on/off chips */
+.ftoggles { display: grid; grid-template-columns: repeat(2, max-content); gap: 6px; padding-top: 4px; }
+.ftoggle {
+  display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px 0 10px; border-radius: 99px;
+  border: 1px dashed #cdd3ce; background: var(--paper); color: var(--inksoft); font-size: 12.5px; font-weight: 600;
+  cursor: pointer; transition: background 160ms ease, color 160ms ease, border-color 160ms ease;
+}
+.ftoggle .tick { width: 14px; text-align: center; font-size: 12px; opacity: 0.7; }
+.ftoggle:hover { border-color: #aeb7b0; color: var(--ink); }
+.ftoggle.on { border: 1px solid #bfe3cb; background: var(--leaf); color: var(--leafink); }
+.ftoggle.on .tick { opacity: 1; }
+.ftoggle:disabled { opacity: 0.5; cursor: not-allowed; }
+.ftoggle:focus-visible, .fchip:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+button.fchip { cursor: pointer; }
+.saved { font-size: 12.5px; font-weight: 600; color: var(--leafink); }
+.unsaved { font-size: 13px; font-weight: 600; color: var(--amber); }
+.legend { border: 1px solid var(--line); border-radius: 12px; background: var(--paper); padding: 12px 18px; }
+.legend summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--inksoft); }
+.legend summary:hover { color: var(--ink); }
+.legend dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px 28px; margin: 14px 0 4px; }
+.legend dt { font-size: 13px; font-weight: 700; margin-bottom: 4px; }
+.legend dd { margin: 0; font-size: 12.5px; line-height: 1.55; color: var(--inksoft); }
+.wacard { display: flex; flex-direction: column; gap: 16px; max-width: 720px; }
+.wastate { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.wastate b { font-size: 15px; letter-spacing: 0.01em; }
+.wanote { font-size: 14px; line-height: 1.55; color: var(--inksoft); }
 .rel .field select { height: 40px; padding: 0 12px; }
 .rel .field input { height: 40px; padding: 0 14px; }
 .formgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; align-items: end; }
@@ -991,6 +1036,16 @@ td .sub { font-weight: 400; }
   .kpis .kpi .val { font-size: 24px; }
   .sechead { flex-direction: column; align-items: flex-start; }
   .sechead h3 { font-size: 22px; }
+  /* Settings tables stack: one card-like block per row */
+  .settbl thead { display: none; }
+  .settbl, .settbl tbody, .settbl tr, .settbl td { display: block; width: 100%; }
+  .settbl colgroup { display: none; }
+  .settbl tr { padding: 14px 16px; border-top: 1px solid var(--line); }
+  .settbl tbody tr:first-child { border-top: none; }
+  .settbl td { padding: 6px 0; border-top: none; }
+  .settbl td:last-child { text-align: left; }
+  .rowacts { justify-content: flex-start; min-height: 0; }
+  .ftoggles { display: flex; flex-wrap: wrap; }
   .secside { justify-content: flex-start; }
   .facts { grid-template-columns: minmax(0, 1fr); }
   .search { flex: 1 1 100%; }

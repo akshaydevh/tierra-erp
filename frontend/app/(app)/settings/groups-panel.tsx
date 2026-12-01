@@ -179,18 +179,52 @@ function PartyEditor({ draft, onCancel, onSaved }: { draft: Draft; onCancel: () 
   )
 }
 
-/** Settings: which WhatsApp group speaks for which customer, and the customers (party groups) themselves. */
-export function GroupsPanel({ me }: { me: Me }) {
+type GroupFilter = 'all' | 'customer' | 'internal' | 'features'
+
+const FILTERS: Array<{ key: GroupFilter; label: string }> = [
+  { key: 'all', label: 'All' },
+  { key: 'customer', label: 'Customer groups' },
+  { key: 'internal', label: 'Internal groups' },
+  { key: 'features', label: 'With bot features' },
+]
+
+function matches(group: WaGroupRow, filter: GroupFilter): boolean {
+  if (filter === 'customer') return Boolean(group.partyGroupId)
+  if (filter === 'internal') return !group.partyGroupId
+  if (filter === 'features') return (group.processes ?? []).length > 0
+  return true
+}
+
+function sameDraft(a: GroupDraft, b: GroupDraft): boolean {
+  return (
+    a.partyGroupId === b.partyGroupId &&
+    a.sendSo === b.sendSo &&
+    a.processes.length === b.processes.length &&
+    a.processes.every((id) => b.processes.includes(id))
+  )
+}
+
+/** Customer groups first, then internal ones, each by name. */
+function byKind(a: WaGroupRow, b: WaGroupRow): number {
+  return Number(Boolean(b.partyGroupId)) - Number(Boolean(a.partyGroupId)) || a.subject.localeCompare(b.subject)
+}
+
+/** Settings → WhatsApp groups (which customer a group speaks for, and the bot features it has) or → Customers. */
+export function GroupsPanel({ me, view }: { me: Me; view: 'groups' | 'customers' }) {
   const canManage = me.role === 'admin'
   const [parties, setParties] = useState<PartyGroup[]>([])
   const [groups, setGroups] = useState<WaGroupRow[]>([])
+  const [loaded, setLoaded] = useState(false)
   const [drafts, setDrafts] = useState<Record<string, GroupDraft>>({})
   const [catalogue, setCatalogue] = useState<GroupProcess[]>([])
   const [gatewayError, setGatewayError] = useState('')
   const [rowErrors, setRowErrors] = useState<Record<string, string>>({})
+  const [savedId, setSavedId] = useState<string | null>(null)
   const [editing, setEditing] = useState<Draft | null>(null)
   const [pendingId, setPendingId] = useState<string | null>(null)
   const [partyError, setPartyError] = useState('')
+  const [query, setQuery] = useState('')
+  const [filter, setFilter] = useState<GroupFilter>('all')
 
   const loadParties = useCallback(async () => {
     const response = await fetch('/api/party-groups')
@@ -205,12 +239,32 @@ export function GroupsPanel({ me }: { me: Me }) {
     setGroups(body?.groups ?? [])
     setCatalogue(body?.processCatalogue ?? [])
     setGatewayError(body?.error ?? (response.ok ? '' : 'Could not load WhatsApp groups'))
+    setLoaded(true)
   }, [canManage])
 
   useEffect(() => {
     void loadParties()
-    void loadGroups()
-  }, [loadParties, loadGroups])
+    if (view === 'groups') void loadGroups()
+  }, [loadParties, loadGroups, view])
+
+  function edit(group: WaGroupRow, patch: Partial<GroupDraft>) {
+    setSavedId(null)
+    setDrafts((current) => {
+      const next = { ...(current[group.id] ?? draftOf(group)), ...patch }
+      const rest = { ...current }
+      delete rest[group.id]
+      return sameDraft(next, draftOf(group)) ? rest : { ...rest, [group.id]: next }
+    })
+  }
+
+  function cancel(group: WaGroupRow) {
+    setDrafts((current) => {
+      const next = { ...current }
+      delete next[group.id]
+      return next
+    })
+    setRowErrors((current) => ({ ...current, [group.id]: '' }))
+  }
 
   async function saveGroup(group: WaGroupRow) {
     const draft = drafts[group.id] ?? draftOf(group)
@@ -227,11 +281,8 @@ export function GroupsPanel({ me }: { me: Me }) {
       setRowErrors((current) => ({ ...current, [group.id]: message }))
       return
     }
-    setDrafts((current) => {
-      const next = { ...current }
-      delete next[group.id]
-      return next
-    })
+    cancel(group)
+    setSavedId(group.id)
     await loadGroups()
   }
 
@@ -251,146 +302,288 @@ export function GroupsPanel({ me }: { me: Me }) {
     await Promise.all([loadParties(), loadGroups()])
   }
 
-  return (
-    <>
+  if (view === 'groups') {
+    const needle = query.trim().toLowerCase()
+    const shown = groups
+      .filter((group) => matches(group, filter) && (!needle || group.subject.toLowerCase().includes(needle)))
+      .sort(byKind)
+    const unsaved = Object.keys(drafts).length
+    return (
       <section className="sec">
         <div className="sechead">
           <div>
             <h3>WhatsApp groups</h3>
             <p>
-              Link each customer&apos;s WhatsApp group to its party group. In a linked group Tierra Bot reads purchase-order PDFs
-              without a mention and answers questions about that customer only. Send SO controls whether approved sales orders
-              go to the group. Processes add a group to a plant routine: with Peeling brief, the bot posts the peeling figures there
-              each time the figures change while peeling is on, and answers peeling questions put to Tierra Bot by name. The Administration group has it
-              until you change it.
+              Choose what Tierra Bot does in each group it is in. Link a customer&apos;s group to that customer; internal groups
+              stay unlinked and can switch on bot features.
             </p>
           </div>
-          <span className="zid">Customers</span>
         </div>
-        <article className="card p6" style={{ maxWidth: 760 }}>
-          {!canManage ? <p className="stamp">An admin can link WhatsApp groups to customers.</p> : null}
-          {canManage && gatewayError ? <p className="formerror" style={{ marginBottom: 12 }}>{gatewayError}</p> : null}
-          {canManage && groups.length === 0 && !gatewayError ? <p className="stamp">Tierra Bot is not in any WhatsApp group yet.</p> : null}
-          <div className="rels">
-            {groups.map((group) => {
-              const draft = drafts[group.id] ?? draftOf(group)
-              const pending = pendingId === group.id
-              const toggleProcess = (id: string, on: boolean) =>
-                setDrafts((current) => ({
-                  ...current,
-                  [group.id]: { ...draft, processes: on ? [...draft.processes.filter((p) => p !== id), id] : draft.processes.filter((p) => p !== id) },
-                }))
-              return (
-                <div className="rel withrole" key={group.id}>
+        {!canManage ? <p className="stamp">An admin can set up WhatsApp groups.</p> : null}
+        {canManage ? (
+          <>
+            {catalogue.length ? (
+              <details className="legend">
+                <summary>What each setting does</summary>
+                <dl>
                   <div>
-                    <div className="relname">
-                      <b>{group.subject}</b>
-                      {group.partyGroupId ? <span className="pill ok">Linked</span> : <span className="pill amber">Not linked</span>}
+                    <dt>Customer</dt>
+                    <dd>
+                      In a group linked to a customer, Tierra Bot reads purchase-order PDFs without being called and answers questions
+                      about that customer only. Send SO also posts that customer&apos;s approved sales orders there.
+                    </dd>
+                  </div>
+                  {catalogue.map((process) => (
+                    <div key={process.id}>
+                      <dt>{process.label}</dt>
+                      <dd>{process.description}</dd>
                     </div>
-                    <div className="stamp">
-                      {group.size !== null ? `${group.size} members` : group.inGroup === false ? 'Bot no longer in this group' : 'Known from earlier messages'}
-                    </div>
-                    {catalogue.length ? (
-                      <fieldset className="procs">
-                        <legend className="sr">Processes for {group.subject}</legend>
-                        {catalogue.map((process) => (
-                          <label key={process.id} className="stamp proc" title={process.description}>
-                            <input
-                              type="checkbox"
-                              checked={draft.processes.includes(process.id)}
-                              disabled={pending}
-                              onChange={(event) => toggleProcess(process.id, event.target.checked)}
-                            />
-                            {process.label}
-                          </label>
-                        ))}
-                      </fieldset>
-                    ) : null}
-                    {rowErrors[group.id] ? <p className="formerror">{rowErrors[group.id]}</p> : null}
-                  </div>
-                  <div className="field">
-                    <label className="sr" htmlFor={`party-${group.id}`}>
-                      Party group for {group.subject}
-                    </label>
-                    <select
-                      id={`party-${group.id}`}
-                      value={draft.partyGroupId}
-                      disabled={pending}
-                      onChange={(event) => setDrafts((current) => ({ ...current, [group.id]: { ...draft, partyGroupId: event.target.value } }))}
-                    >
-                      <option value="">Not linked</option>
-                      {parties.map((party) => (
-                        <option key={party.id} value={party.id}>
-                          {party.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <label className="stamp" style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                    <input
-                      type="checkbox"
-                      checked={draft.sendSo}
-                      disabled={pending}
-                      onChange={(event) => setDrafts((current) => ({ ...current, [group.id]: { ...draft, sendSo: event.target.checked } }))}
-                    />
-                    Send SO
-                  </label>
-                  <div className="actions">
-                    <button className="btn-pri" type="button" disabled={pending || !drafts[group.id]} onClick={() => void saveGroup(group)}>
-                      Save
-                    </button>
-                  </div>
-                </div>
-              )
-            })}
-          </div>
-        </article>
-      </section>
-
-      <section className="sec">
-        <div className="sechead">
-          <div>
-            <h3>Party groups</h3>
-            <p>
-              A party group is one customer as Tierra sees it: its PANs (every branch card of the company) and single SAP card
-              codes. Delivery sites and article refs come from setup and are shown read-only.
-            </p>
-          </div>
-          {canManage && !editing ? (
-            <div className="secside">
-              <button className="btn-pri" type="button" onClick={() => setEditing({ ...EMPTY })}>
-                New party group
-              </button>
+                  ))}
+                </dl>
+              </details>
+            ) : null}
+            <div className="toolbar">
+              <div className="search">
+                <label className="sr" htmlFor="group-search">
+                  Search groups
+                </label>
+                <input
+                  id="group-search"
+                  type="search"
+                  placeholder="Search groups"
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                  autoComplete="off"
+                />
+              </div>
+              <div className="fchips" role="group" aria-label="Show groups">
+                {FILTERS.map((option) => (
+                  <button
+                    key={option.key}
+                    type="button"
+                    className={option.key === filter ? 'fchip on' : 'fchip'}
+                    aria-pressed={option.key === filter}
+                    onClick={() => setFilter(option.key)}
+                  >
+                    {option.label}
+                    <span className="ct num">{groups.filter((group) => matches(group, option.key)).length}</span>
+                  </button>
+                ))}
+              </div>
             </div>
-          ) : null}
-        </div>
-        {editing ? (
-          <PartyEditor
-            draft={editing}
-            onCancel={() => setEditing(null)}
-            onSaved={() => {
-              setEditing(null)
-              void loadParties()
-              void loadGroups()
-            }}
-          />
+            {gatewayError ? <p className="formerror">{gatewayError}</p> : null}
+            {unsaved ? (
+              <p className="unsaved" role="status">
+                {unsaved === 1 ? '1 group has' : `${unsaved} groups have`} unsaved changes.
+              </p>
+            ) : null}
+            <div className="tblwrap">
+              <table className="settbl">
+                <colgroup>
+                  <col style={{ width: '26%' }} />
+                  <col style={{ width: 220 }} />
+                  <col />
+                  <col style={{ width: 150 }} />
+                </colgroup>
+                <thead>
+                  <tr>
+                    <th>Group</th>
+                    <th>Customer</th>
+                    <th>Bot features</th>
+                    <th>
+                      <span className="sr">Save</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {!loaded ? (
+                    <tr>
+                      <td colSpan={4} className="stamp">
+                        Loading groups
+                      </td>
+                    </tr>
+                  ) : null}
+                  {loaded && groups.length === 0 && !gatewayError ? (
+                    <tr>
+                      <td colSpan={4} className="stamp">
+                        Tierra Bot is not in any WhatsApp group yet.
+                      </td>
+                    </tr>
+                  ) : null}
+                  {loaded && groups.length > 0 && shown.length === 0 ? (
+                    <tr>
+                      <td colSpan={4} className="stamp">
+                        No group matches.
+                      </td>
+                    </tr>
+                  ) : null}
+                  {shown.map((group) => {
+                    const draft = drafts[group.id] ?? draftOf(group)
+                    const dirty = Boolean(drafts[group.id])
+                    const pending = pendingId === group.id
+                    return (
+                      <tr key={group.id} className={dirty ? 'dirty' : undefined}>
+                        <td>
+                          <b className="gname">{group.subject}</b>
+                          <div className={group.inGroup === false ? 'sub warn' : 'sub'}>
+                            {group.size !== null
+                              ? `${group.size} members`
+                              : group.inGroup === false
+                                ? 'Tierra Bot is no longer in this group'
+                                : 'Known from earlier messages'}
+                          </div>
+                          {rowErrors[group.id] ? <p className="formerror">{rowErrors[group.id]}</p> : null}
+                        </td>
+                        <td>
+                          <label className="sr" htmlFor={`party-${group.id}`}>
+                            Customer for {group.subject}
+                          </label>
+                          <select
+                            id={`party-${group.id}`}
+                            value={draft.partyGroupId}
+                            disabled={pending}
+                            onChange={(event) => edit(group, { partyGroupId: event.target.value })}
+                          >
+                            <option value="">Internal group</option>
+                            {parties.map((party) => (
+                              <option key={party.id} value={party.id}>
+                                {party.alias || party.name}
+                              </option>
+                            ))}
+                          </select>
+                          {draft.partyGroupId ? (
+                            <label className="inlinechk">
+                              <input
+                                type="checkbox"
+                                checked={draft.sendSo}
+                                disabled={pending}
+                                onChange={(event) => edit(group, { sendSo: event.target.checked })}
+                              />
+                              Send sales orders here
+                            </label>
+                          ) : null}
+                        </td>
+                        <td>
+                          <div className="ftoggles" role="group" aria-label={`Bot features for ${group.subject}`}>
+                            {catalogue.map((process) => {
+                              const on = draft.processes.includes(process.id)
+                              return (
+                                <button
+                                  key={process.id}
+                                  type="button"
+                                  className={on ? 'ftoggle on' : 'ftoggle'}
+                                  aria-pressed={on}
+                                  aria-label={process.label}
+                                  title={process.description}
+                                  disabled={pending}
+                                  onClick={() =>
+                                    edit(group, {
+                                      processes: on ? draft.processes.filter((id) => id !== process.id) : [...draft.processes, process.id],
+                                    })
+                                  }
+                                >
+                                  <span className="tick" aria-hidden="true">
+                                    {on ? '✓' : '+'}
+                                  </span>
+                                  {process.label}
+                                </button>
+                              )
+                            })}
+                          </div>
+                        </td>
+                        <td>
+                          <div className="rowacts">
+                            {dirty ? (
+                              <>
+                                <button className="btn-pri sm" type="button" disabled={pending} onClick={() => void saveGroup(group)}>
+                                  {pending ? 'Saving' : 'Save'}
+                                </button>
+                                <button className="btn-sec sm" type="button" disabled={pending} onClick={() => cancel(group)}>
+                                  Cancel
+                                </button>
+                              </>
+                            ) : savedId === group.id ? (
+                              <span className="saved" role="status">
+                                Saved
+                              </span>
+                            ) : null}
+                          </div>
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
         ) : null}
-        <article className="card p6" style={{ maxWidth: 760 }}>
-          {partyError ? (
-            <p className="formerror" role="alert" style={{ marginBottom: 12 }}>
-              {partyError}
-            </p>
-          ) : null}
-          {parties.length === 0 ? <p className="stamp">No party groups yet.</p> : null}
-          <div className="rels">
+      </section>
+    )
+  }
+
+  return (
+    <section className="sec">
+      <div className="sechead">
+        <div>
+          <h3>Customers</h3>
+          <p>
+            A customer (party group) is one company as Tierra sees it: its PANs, which cover every branch card, and single SAP
+            card codes. Delivery sites and article refs come from setup and are read-only here.
+          </p>
+        </div>
+        {canManage && !editing ? (
+          <div className="secside">
+            <button className="btn-pri" type="button" onClick={() => setEditing({ ...EMPTY })}>
+              New customer
+            </button>
+          </div>
+        ) : null}
+      </div>
+      {editing ? (
+        <PartyEditor
+          draft={editing}
+          onCancel={() => setEditing(null)}
+          onSaved={() => {
+            setEditing(null)
+            void loadParties()
+          }}
+        />
+      ) : null}
+      {partyError ? (
+        <p className="formerror" role="alert">
+          {partyError}
+        </p>
+      ) : null}
+      <div className="tblwrap">
+        <table className="settbl">
+          <colgroup>
+            <col />
+            <col style={{ width: 190 }} />
+          </colgroup>
+          <thead>
+            <tr>
+              <th>Customer</th>
+              <th>
+                <span className="sr">Actions</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {parties.length === 0 ? (
+              <tr>
+                <td colSpan={2} className="stamp">
+                  No customers yet.
+                </td>
+              </tr>
+            ) : null}
             {parties.map((party) => (
-              <div className="rel" key={party.id} style={{ gridTemplateColumns: '1fr auto' }}>
-                <div>
+              <tr key={party.id}>
+                <td>
                   <div className="relname">
                     <b>{party.name}</b>
                     {party.alias && party.alias !== party.name ? <span className="pill grey">{party.alias}</span> : null}
                   </div>
-                  <div className="pills" style={{ marginTop: 6 }}>
+                  <div className="pills" style={{ marginTop: 8 }}>
                     {party.members.map((member) => (
                       <span key={`${member.kind}:${member.value}`} className="pill ink">
                         {memberLabel(member)}
@@ -398,38 +591,40 @@ export function GroupsPanel({ me }: { me: Me }) {
                     ))}
                   </div>
                   {party.sites?.length ? (
-                    <div className="stamp" style={{ marginTop: 6 }}>
+                    <div className="sub" style={{ marginTop: 8 }}>
                       Sites: {party.sites.map((site) => `${site.siteCode} → ${site.cardCode}${site.cardName ? ` ${site.cardName}` : ''}`).join('; ')}
                     </div>
                   ) : null}
                   {party.itemRefs?.length ? (
-                    <div className="stamp" style={{ marginTop: 4 }}>
+                    <div className="sub">
                       Article refs:{' '}
                       {party.itemRefs
                         .map((ref) => `${ref.articleNo ?? ref.ean} → ${ref.itemCode}${ref.buyerUom ? ` (${ref.buyerUom} = ${ref.pcsPerUom ?? '?'} pcs)` : ''}`)
                         .join('; ')}
                     </div>
                   ) : null}
-                </div>
-                {canManage ? (
-                  <div className="actions">
-                    <button
-                      className="btn-sec"
-                      type="button"
-                      onClick={() => setEditing({ id: party.id, name: party.name, alias: party.alias ?? '', members: party.members })}
-                    >
-                      Edit
-                    </button>
-                    <button className="btn-danger" type="button" onClick={() => void removeParty(party)}>
-                      Delete
-                    </button>
-                  </div>
-                ) : null}
-              </div>
+                </td>
+                <td>
+                  {canManage ? (
+                    <div className="rowacts">
+                      <button
+                        className="btn-sec sm"
+                        type="button"
+                        onClick={() => setEditing({ id: party.id, name: party.name, alias: party.alias ?? '', members: party.members })}
+                      >
+                        Edit
+                      </button>
+                      <button className="btn-danger sm" type="button" onClick={() => void removeParty(party)}>
+                        Delete
+                      </button>
+                    </div>
+                  ) : null}
+                </td>
+              </tr>
             ))}
-          </div>
-        </article>
-      </section>
-    </>
+          </tbody>
+        </table>
+      </div>
+    </section>
   )
 }

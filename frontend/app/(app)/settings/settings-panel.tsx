@@ -4,6 +4,7 @@ import { useRouter } from 'next/navigation'
 import { useCallback, useEffect, useState } from 'react'
 import { ROLES, roleLabel, type AccountLink, type Me, type Role, type WhatsappConnection } from '@/lib/types'
 import { GroupsPanel } from './groups-panel'
+import type { SettingsView } from './views'
 
 function statusLabel(status: WhatsappConnection['status']): string {
   if (status === 'connected') return 'Connected'
@@ -87,111 +88,150 @@ function Relations({ me, canManage }: { me: Me; canManage: boolean }) {
     router.refresh()
   }
 
+  function reset(account: AccountLink) {
+    setDrafts((current) => {
+      const next = { ...current }
+      delete next[account.id]
+      return next
+    })
+  }
+
   return (
     <section className="sec">
       <div className="sechead">
         <div>
-          <h3>Relations</h3>
+          <h3>People</h3>
           <p>
-            Link each account to the phone they use. When that number messages Tierra Bot, or is mentioned in a
-            group, Tierra Bot knows who it is. Enter the number with its country code, e.g. 91 98470 12345.
+            Link each account to the WhatsApp number they use, so Tierra Bot knows who is writing or being mentioned.
+            Type the number with its country code, e.g. 91 98470 12345.
           </p>
         </div>
-        <span className="zid">Accounts</span>
       </div>
-      <article className="card p6" style={{ maxWidth: 760 }}>
-        {accounts.length === 0 ? <p className="stamp">Loading accounts</p> : null}
-        <div className="rels">
-          {accounts.map((account) => {
-            const value = drafts[account.id] ?? account.phoneNumber ?? ''
-            const pending = pendingId === account.id
-            return (
-              <div className={canManage ? 'rel withrole' : 'rel'} key={account.id}>
-                <div>
-                  <div className="relname">
-                    <b>{account.name}</b>
-                    <span className={rolePillClass(account.role)}>{roleLabel(account.role)}</span>
-                  </div>
-                  <div className="stamp">
-                    {account.email}
-                    {account.id === me.id ? ' · You' : ''}
-                  </div>
-                  {roleErrors[account.id] ? (
-                    <p className="formerror" role="alert" style={{ marginTop: 6 }}>
-                      {roleErrors[account.id]}
-                    </p>
-                  ) : null}
-                </div>
-                {canManage ? (
-                  <div className="field">
-                    <label className="sr" htmlFor={`role-${account.id}`}>
-                      Role for {account.name}
-                    </label>
-                    <select
-                      id={`role-${account.id}`}
-                      value={account.role}
-                      disabled={pending}
-                      onChange={(event) => void changeRole(account, event.target.value as Role)}
-                    >
-                      {ROLES.map((role) => (
-                        <option key={role} value={role}>
-                          {roleLabel(role)}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                ) : null}
-                <div className="field">
-                  <label className="sr" htmlFor={`phone-${account.id}`}>
-                    Phone for {account.name}
-                  </label>
-                  <input
-                    id={`phone-${account.id}`}
-                    type="tel"
-                    inputMode="tel"
-                    autoComplete="off"
-                    placeholder="91 98470 12345"
-                    title="Country code and number, e.g. 91 98470 12345"
-                    value={value}
-                    disabled={!canManage || pending}
-                    onChange={(event) =>
-                      setDrafts((current) => ({ ...current, [account.id]: event.target.value }))
-                    }
-                  />
-                </div>
-                {canManage ? (
-                  <div className="actions">
-                    <button className="btn-pri" type="button" disabled={pending} onClick={() => void save(account, value)}>
-                      Save
-                    </button>
-                    {account.phoneNumber ? (
-                      <button
-                        className="btn-sec"
-                        type="button"
-                        disabled={pending}
-                        onClick={() => void save(account, '')}
-                      >
-                        Remove
-                      </button>
+      {error ? <p className="formerror" role="alert">{error}</p> : null}
+      <div className="tblwrap">
+        <table className="settbl">
+          <colgroup>
+            <col />
+            {canManage ? <col style={{ width: 170 }} /> : null}
+            <col style={{ width: 260 }} />
+            {canManage ? <col style={{ width: 190 }} /> : null}
+          </colgroup>
+          <thead>
+            <tr>
+              <th>Person</th>
+              {canManage ? <th>Role</th> : null}
+              <th>WhatsApp number</th>
+              {canManage ? (
+                <th>
+                  <span className="sr">Actions</span>
+                </th>
+              ) : null}
+            </tr>
+          </thead>
+          <tbody>
+            {accounts.length === 0 ? (
+              <tr>
+                <td colSpan={4} className="stamp">
+                  Loading accounts
+                </td>
+              </tr>
+            ) : null}
+            {accounts.map((account) => {
+              const value = drafts[account.id] ?? account.phoneNumber ?? ''
+              const changed = drafts[account.id] !== undefined && drafts[account.id] !== (account.phoneNumber ?? '')
+              const pending = pendingId === account.id
+              return (
+                <tr key={account.id} className={changed ? 'dirty' : undefined}>
+                  <td>
+                    <div className="relname">
+                      <b>{account.name}</b>
+                      {canManage ? null : <span className={rolePillClass(account.role)}>{roleLabel(account.role)}</span>}
+                      {account.id === me.id ? <span className="pill grey">You</span> : null}
+                    </div>
+                    <div className="sub">{account.email}</div>
+                    {roleErrors[account.id] ? (
+                      <p className="formerror" role="alert" style={{ marginTop: 6 }}>
+                        {roleErrors[account.id]}
+                      </p>
                     ) : null}
-                  </div>
-                ) : null}
-              </div>
-            )
-          })}
-        </div>
-        {error ? <p className="formerror" style={{ marginTop: 16 }}>{error}</p> : null}
-        {canManage ? null : (
-          <p className="stamp" style={{ marginTop: 16 }}>
-            An admin can link phone numbers and change roles.
-          </p>
-        )}
-      </article>
+                  </td>
+                  {canManage ? (
+                    <td>
+                      <label className="sr" htmlFor={`role-${account.id}`}>
+                        Role for {account.name}
+                      </label>
+                      <select
+                        id={`role-${account.id}`}
+                        value={account.role}
+                        disabled={pending}
+                        onChange={(event) => void changeRole(account, event.target.value as Role)}
+                      >
+                        {ROLES.map((role) => (
+                          <option key={role} value={role}>
+                            {roleLabel(role)}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                  ) : null}
+                  <td>
+                    {canManage ? (
+                      <>
+                        <label className="sr" htmlFor={`phone-${account.id}`}>
+                          WhatsApp number for {account.name}
+                        </label>
+                        <input
+                          id={`phone-${account.id}`}
+                          type="tel"
+                          inputMode="tel"
+                          autoComplete="off"
+                          placeholder="91 98470 12345"
+                          title="Country code and number, e.g. 91 98470 12345"
+                          value={value}
+                          disabled={pending}
+                          onChange={(event) => setDrafts((current) => ({ ...current, [account.id]: event.target.value }))}
+                          onKeyDown={(event) => {
+                            if (event.key === 'Enter' && changed) void save(account, value)
+                            if (event.key === 'Escape') reset(account)
+                          }}
+                        />
+                      </>
+                    ) : (
+                      <span className="num">{account.phoneNumber ?? <span className="stamp">Not linked</span>}</span>
+                    )}
+                  </td>
+                  {canManage ? (
+                    <td>
+                      <div className="rowacts">
+                        {changed ? (
+                          <>
+                            <button className="btn-pri sm" type="button" disabled={pending} onClick={() => void save(account, value)}>
+                              Save
+                            </button>
+                            <button className="btn-sec sm" type="button" disabled={pending} onClick={() => reset(account)}>
+                              Cancel
+                            </button>
+                          </>
+                        ) : account.phoneNumber ? (
+                          <button className="btn-sec sm" type="button" disabled={pending} onClick={() => void save(account, '')}>
+                            Remove number
+                          </button>
+                        ) : null}
+                      </div>
+                    </td>
+                  ) : null}
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      </div>
+      {canManage ? null : <p className="stamp">An admin can link numbers and change roles.</p>}
     </section>
   )
 }
 
-export function SettingsPanel({ me }: { me: Me }) {
+function WhatsappSection({ me }: { me: Me }) {
   const canManage = me.role === 'admin'
   const [connection, setConnection] = useState<WhatsappConnection | null>(null)
   const [error, setError] = useState('')
@@ -244,27 +284,25 @@ export function SettingsPanel({ me }: { me: Me }) {
   const image = qr?.startsWith('data:image') ? qr : null
 
   return (
-    <>
     <section className="sec">
       <div className="sechead">
         <div>
           <h3>WhatsApp</h3>
-          <p>One company number. Tierra Bot reads personal chats, Message Yourself, and group messages that mention it.</p>
+          <p>One company number speaks for Tierra Bot. It reads direct chats, Message Yourself, and group messages that call it.</p>
         </div>
-        <span className="zid">Zone 1 · Channel</span>
       </div>
-      <article className="card p6" style={{ display: 'flex', flexDirection: 'column', gap: 20, maxWidth: 640 }}>
-        <div className="actions">
+      <article className="card p6 wacard">
+        <div className="wastate">
           <span className={connection ? pillClass(connection.status) : 'pill grey'}>
             {connection ? statusLabel(connection.status) : 'Loading'}
           </span>
-          {connection?.phoneNumber ? <span className="stamp num">{connection.phoneNumber}</span> : null}
+          {connection?.phoneNumber ? <b className="num">{connection.phoneNumber}</b> : null}
         </div>
-        {connection?.status === 'connected' ? (
-          <p>This number is Tierra Bot. It uses the relations below to recognise who is writing or being mentioned.</p>
-        ) : (
-          <p>Scan the QR from the phone that should speak for Tierra. Group messages are read when they mention Tierra Bot.</p>
-        )}
+        <p className="wanote">
+          {connection?.status === 'connected'
+            ? 'This number is Tierra Bot. The numbers under People tell it who is writing or being mentioned.'
+            : 'Scan the QR from the phone that should speak for Tierra.'}
+        </p>
         {image ? (
           <div className="qr">
             <img src={image} alt="WhatsApp pairing QR code" />
@@ -290,8 +328,13 @@ export function SettingsPanel({ me }: { me: Me }) {
         )}
       </article>
     </section>
-    <Relations me={me} canManage={canManage} />
-    <GroupsPanel me={me} />
-    </>
   )
+}
+
+/** Settings, one tab at a time (?view=whatsapp | people | groups | customers). */
+export function SettingsPanel({ me, view }: { me: Me; view: SettingsView }) {
+  const canManage = me.role === 'admin'
+  if (view === 'people') return <Relations me={me} canManage={canManage} />
+  if (view === 'groups' || view === 'customers') return <GroupsPanel me={me} view={view} />
+  return <WhatsappSection me={me} />
 }
