@@ -110,6 +110,10 @@ export class S3FileStore implements FileStore {
       region: env.region || 'auto',
       forcePathStyle: usesPathStyle(env.urlStyle),
       credentials: { accessKeyId: env.accessKeyId, secretAccessKey: env.secretAccessKey },
+      // Since 3.729 the SDK adds a CRC32 checksum header to every upload; the Railway bucket answers those with 403
+      // SignatureDoesNotMatch (live 2026-12-02, every thickness photo). Checksums only where an operation needs one.
+      requestChecksumCalculation: 'WHEN_REQUIRED',
+      responseChecksumValidation: 'WHEN_REQUIRED',
     })
   }
 

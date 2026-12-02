@@ -1,4 +1,6 @@
 import { mkdtempSync, rmSync } from 'node:fs'
+import { createServer, type IncomingHttpHeaders } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -71,6 +73,39 @@ describe('FILE_STORE', () => {
     expect(url.searchParams.get('X-Amz-Expires')).toBe('600')
     expect(url.searchParams.get('response-content-type')).toBe('application/pdf')
     expect(url.searchParams.get('response-content-disposition')).toContain('AR%20Invoice%20%5BApproved%5D_1.pdf')
+  })
+})
+
+describe('S3 upload', () => {
+  it('sends no checksum headers the Railway bucket would reject', async () => {
+    let seen: { method?: string; url?: string; headers: IncomingHttpHeaders; body: string } | null = null
+    const server = createServer((req, res) => {
+      const chunks: Buffer[] = []
+      req.on('data', (chunk: Buffer) => chunks.push(chunk))
+      req.on('end', () => {
+        seen = { method: req.method, url: req.url, headers: req.headers, body: Buffer.concat(chunks).toString() }
+        res.writeHead(200, { etag: '"x"' })
+        res.end()
+      })
+    })
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
+    try {
+      const { port } = server.address() as AddressInfo
+      const store = new S3FileStore({
+        endpoint: `http://127.0.0.1:${port}`,
+        bucket: 'tierra-files',
+        region: 'auto',
+        accessKeyId: 'AKIDEXAMPLE',
+        secretAccessKey: 'not-a-real-secret',
+      })
+      await store.put('thickness/2026-12-02/ACBE0214.jpg', Buffer.from('jpeg bytes'), 'image/jpeg')
+    } finally {
+      server.close()
+    }
+    expect(seen).toMatchObject({ method: 'PUT', body: 'jpeg bytes' })
+    expect(seen!.url).toMatch(/^\/tierra-files\/thickness\/2026-12-02\/ACBE0214\.jpg/)
+    expect(Object.keys(seen!.headers).filter((name) => /checksum|trailer|decoded-content-length/.test(name))).toEqual([])
+    expect(seen!.headers['content-encoding']).toBeUndefined()
   })
 })
 
