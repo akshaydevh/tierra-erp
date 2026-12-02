@@ -80,7 +80,7 @@ describe('the Postgres thickness store parameters', () => {
       fg: { min: 1.5, max: 1.8, mean: 1.65 },
       rawText: 'Thickness for Tata Fabsta',
     })
-    await store.targetFor('qc@g.us', 'rm', at)
+    await store.targetFor('rm', at)
     await store.savePost(post)
     await store.savePost({ ...post, messageId: 'c1', kind: 'caption', caption: 'RM thickness', raw: null })
     await store.claimPosts('qc@g.us', 'anjali@s.whatsapp.net', at, 'tc-p1')

@@ -271,7 +271,7 @@ export async function processBurst(deps: AgentDeps, payload: BurstPayload): Prom
     }
   }
 
-  const latestTarget = await thickness.store.targetFor(groupJid, stage, check.endedAt)
+  const latestTarget = await thickness.store.targetFor(stage, check.endedAt)
   // yesterday's target still shows (labelled), an older one is likely another brand's run
   const target = latestTarget && latestTarget.istDate >= dayBefore(istDate) ? latestTarget : null
   const stageTarget = target?.[stage] ?? null

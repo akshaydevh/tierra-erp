@@ -75,8 +75,11 @@ export type ThicknessCheck = {
 export interface ThicknessStore {
   /** False when the post was saved before. */
   saveTarget(target: SavedTarget): Promise<boolean>
-  /** QC's latest target for a stage posted in the group at or before `at`. */
-  targetFor(groupJid: string, stage: Stage, at: Date): Promise<SavedTarget | null>
+  /**
+   * The latest target for a stage posted at or before `at`, in any group with Thickness readings (QC): someone can
+   * forward the day's target into a test group when QC's post was missed.
+   */
+  targetFor(stage: Stage, at: Date): Promise<SavedTarget | null>
   /** False when the message was saved before (a webhook sent twice). */
   savePost(post: ThicknessPost): Promise<boolean>
   /** When the sender's newest post in the group arrived. */
@@ -185,10 +188,10 @@ export class PgThicknessStore implements ThicknessStore {
     return rows.length > 0
   }
 
-  async targetFor(groupJid: string, stage: Stage, at: Date): Promise<SavedTarget | null> {
+  async targetFor(stage: Stage, at: Date): Promise<SavedTarget | null> {
     const rows = await this.sql<TargetRow[]>`
       select * from thickness_targets
-      where group_jid = ${groupJid} and posted_at <= ${iso(at)}::timestamptz
+      where posted_at <= ${iso(at)}::timestamptz
         and ${stage === 'rm' ? this.sql`rm_mean` : this.sql`fg_mean`} is not null
       order by posted_at desc
       limit 1`
@@ -315,9 +318,9 @@ export class MemoryThicknessStore implements ThicknessStore {
     return true
   }
 
-  async targetFor(groupJid: string, stage: Stage, at: Date): Promise<SavedTarget | null> {
+  async targetFor(stage: Stage, at: Date): Promise<SavedTarget | null> {
     const found = [...this.targets.values()]
-      .filter((row) => row.groupJid === groupJid && row.postedAt.getTime() <= at.getTime() && row[stage])
+      .filter((row) => row.postedAt.getTime() <= at.getTime() && row[stage])
       .sort((a, b) => b.postedAt.getTime() - a.postedAt.getTime())[0]
     return found ? structuredClone(found) : null
   }

@@ -32,10 +32,13 @@ export async function thicknessStoreContract(store: ThicknessStore, expect: Expe
   expect(await store.saveTarget({ ...base, id: 't1', postedAt: at(0), brands: 'MOM', rm: null, fg: null })).toBe(false)
   await store.saveTarget({ ...base, id: 't2', postedAt: at(30), brands: 'US Mandate', rm: { min: null, max: null, mean: 2.4 }, fg: null })
   await store.saveTarget({ ...base, id: 't3', postedAt: at(50), brands: 'Tata', rm: { min: 1.8, max: 2.2, mean: 2 }, fg: null, groupJid: OTHER })
-  expect((await store.targetFor(QC, 'rm', at(10)))?.id).toBe('t1')
-  expect(await store.targetFor(QC, 'rm', at(40))).toMatchObject({ id: 't2', brands: 'US Mandate', rm: { min: null, max: null, mean: 2.4 }, fg: null, istDate: '2026-12-01' })
-  expect((await store.targetFor(QC, 'fg', at(40)))?.fg).toEqual({ min: 1.2, max: 1.5, mean: 1.35 })
-  expect(await store.targetFor(QC, 'rm', new Date(Date.UTC(2026, 10, 30)))).toBeNull()
+  expect((await store.targetFor('rm', at(10)))?.id).toBe('t1')
+  expect(await store.targetFor('rm', at(40))).toMatchObject({ id: 't2', brands: 'US Mandate', rm: { min: null, max: null, mean: 2.4 }, fg: null, istDate: '2026-12-01' })
+  expect((await store.targetFor('fg', at(40)))?.fg).toEqual({ min: 1.2, max: 1.5, mean: 1.35 })
+  expect(await store.targetFor('rm', new Date(Date.UTC(2026, 10, 30)))).toBeNull()
+  // a target forwarded into another thickness group counts too
+  expect((await store.targetFor('rm', at(60)))?.id).toBe('t3')
+  expect((await store.targetFor('fg', at(60)))?.id).toBe('t1')
 
   // posts: saved once, claimed by one check, in the order they arrived
   expect(await store.savePost(post('p2', 2))).toBe(true)
