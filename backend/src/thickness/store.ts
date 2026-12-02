@@ -90,6 +90,13 @@ export interface ThicknessStore {
   getCheck(id: string): Promise<ThicknessCheck | null>
 }
 
+// index.ts builds drizzle on the same postgres client, and drizzle swaps the client's timestamp, date and json
+// serializers for pass-through ones. A Date or an object sent as a parameter then reaches the wire unconverted and the
+// query throws ('The "string" argument must be of type string ... Received an instance of Date'). So times go as ISO
+// text cast to timestamptz, and the raw message as JSON text cast through text to jsonb.
+const iso = (value: Date): string => value.toISOString()
+const jsonText = (value: unknown): string | null => (value === null || value === undefined ? null : JSON.stringify(value))
+
 const num = (value: unknown): number | null => (value === null || value === undefined ? null : Number(value))
 
 function stageTarget(min: unknown, max: unknown, mean: unknown): StageTarget | null {
@@ -170,7 +177,7 @@ export class PgThicknessStore implements ThicknessStore {
     const rows = await this.sql`
       insert into thickness_targets
         (id, group_jid, sender_jid, posted_at, ist_date, brands, rm_min, rm_max, rm_mean, fg_min, fg_max, fg_mean, raw_text)
-      values (${target.id}, ${target.groupJid}, ${target.senderJid}, ${target.postedAt}, ${target.istDate}, ${target.brands},
+      values (${target.id}, ${target.groupJid}, ${target.senderJid}, ${iso(target.postedAt)}::timestamptz, ${target.istDate}, ${target.brands},
         ${target.rm?.min ?? null}, ${target.rm?.max ?? null}, ${target.rm?.mean ?? null},
         ${target.fg?.min ?? null}, ${target.fg?.max ?? null}, ${target.fg?.mean ?? null}, ${target.rawText})
       on conflict (id) do nothing
@@ -181,7 +188,7 @@ export class PgThicknessStore implements ThicknessStore {
   async targetFor(groupJid: string, stage: Stage, at: Date): Promise<SavedTarget | null> {
     const rows = await this.sql<TargetRow[]>`
       select * from thickness_targets
-      where group_jid = ${groupJid} and posted_at <= ${at}
+      where group_jid = ${groupJid} and posted_at <= ${iso(at)}::timestamptz
         and ${stage === 'rm' ? this.sql`rm_mean` : this.sql`fg_mean`} is not null
       order by posted_at desc
       limit 1`
@@ -191,8 +198,8 @@ export class PgThicknessStore implements ThicknessStore {
   async savePost(post: ThicknessPost): Promise<boolean> {
     const rows = await this.sql`
       insert into thickness_posts (message_id, group_jid, sender_jid, sender_name, posted_at, received_at, kind, caption, raw)
-      values (${post.messageId}, ${post.groupJid}, ${post.senderJid}, ${post.senderName}, ${post.postedAt}, ${post.receivedAt},
-        ${post.kind}, ${post.caption}, ${post.raw === null || post.raw === undefined ? null : this.sql.json(post.raw as postgres.JSONValue)})
+      values (${post.messageId}, ${post.groupJid}, ${post.senderJid}, ${post.senderName}, ${iso(post.postedAt)}::timestamptz,
+        ${iso(post.receivedAt)}::timestamptz, ${post.kind}, ${post.caption}, ${jsonText(post.raw)}::text::jsonb)
       on conflict (message_id) do nothing
       returning message_id`
     return rows.length > 0
@@ -207,7 +214,7 @@ export class PgThicknessStore implements ThicknessStore {
   async claimPosts(groupJid: string, senderJid: string, since: Date, checkId: string): Promise<ThicknessPost[]> {
     const rows = await this.sql<PostRow[]>`
       update thickness_posts set check_id = ${checkId}
-      where group_jid = ${groupJid} and sender_jid = ${senderJid} and received_at >= ${since}
+      where group_jid = ${groupJid} and sender_jid = ${senderJid} and received_at >= ${iso(since)}::timestamptz
         and (check_id is null or check_id = ${checkId})
       returning *`
     return rows.map(postFromRow).sort(byArrival)
@@ -221,8 +228,8 @@ export class PgThicknessStore implements ThicknessStore {
           (id, group_jid, sender_jid, sender_name, ist_date, started_at, ended_at, status, stage, stage_source, caption,
            jev_choice, jev_probability, target_id, band_min, band_max, target_mean, photos, skipped, n, mean, sd, min_mm,
            max_mm, out_of_band, expected_off_pct, off_target, report_text, alert_text)
-        values (${check.id}, ${check.groupJid}, ${check.senderJid}, ${check.senderName}, ${check.istDate}, ${check.startedAt},
-          ${check.endedAt}, ${check.status}, ${check.stage}, ${check.stageSource}, ${check.caption}, ${check.jevChoice},
+        values (${check.id}, ${check.groupJid}, ${check.senderJid}, ${check.senderName}, ${check.istDate},
+          ${iso(check.startedAt)}::timestamptz, ${iso(check.endedAt)}::timestamptz, ${check.status}, ${check.stage}, ${check.stageSource}, ${check.caption}, ${check.jevChoice},
           ${check.jevProbability}, ${check.targetId}, ${check.target?.min ?? null}, ${check.target?.max ?? null},
           ${check.target?.mean ?? null}, ${check.photos}, ${check.skipped}, ${s?.n ?? null}, ${s?.mean ?? null}, ${s?.sd ?? null},
           ${s?.min ?? null}, ${s?.max ?? null}, ${s?.outOfBand ?? null}, ${s?.expectedOffPct ?? null}, ${s?.offTarget ?? null},
