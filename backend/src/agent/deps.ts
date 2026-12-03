@@ -12,6 +12,7 @@ import type { CallClassifier, ProceedClassifier } from './classifiers'
 import type { ChatModel } from './llm'
 import type { PhotoRead } from './packet-reader'
 import type { ThicknessDeps } from '../thickness/workflow'
+import type { ProductionHourlyStore } from '../hourly/store'
 import type { ProductionStopStore } from '../stops/store'
 
 export type AgentDeps = {
@@ -47,4 +48,6 @@ export type AgentDeps = {
   thickness?: ThicknessDeps | null
   /** Production stops posted in a group with the production_stops process (stops/workflow.ts). Absent: not logged. */
   productionStops?: ProductionStopStore | null
+  /** Hourly production reports read from a group with the production_hourly process (hourly/workflow.ts). Absent: not read. */
+  productionHourly?: ProductionHourlyStore | null
 }

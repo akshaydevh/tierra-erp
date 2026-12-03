@@ -1,6 +1,7 @@
 import { safeEqual } from '../auth/cookie'
 import type { AgentDeps } from '../agent/handle-message'
 import { CONFIDENCE_FLOOR } from '../agent/classifiers'
+import { noteHourlyPost } from '../hourly/workflow'
 import { incomingJob } from '../jobs/worker'
 import { requeueTaskNotices } from '../tasks/notify'
 import { noteProductionStop } from '../stops/workflow'
@@ -137,6 +138,8 @@ export async function acceptWebhook(
   await noteThicknessPost(deps, message)
   // "Peeling completed" in a peeling-brief group sends the daily peeling report (workflows/peeling-report.ts)
   await notePeelingDone(deps, message)
+  // hourly production reports and "Production started" (hourly/workflow.ts)
+  await noteHourlyPost(deps, message)
   // "Production stopped" / "Restarted" are logged; a reply to one of the bot's stop questions ends here (stops/workflow.ts)
   if (await noteProductionStop(deps, message)) return { status: 200, body: { ok: true } }
   const options = await audienceOptions(deps, message)

@@ -17,6 +17,7 @@ import { dataBrief } from './queries/brief'
 import { startWorker } from './jobs/worker'
 import { createBurstClassifier } from './thickness/classify'
 import { createCaliperReader } from './thickness/reader'
+import { PgProductionHourlyStore } from './hourly/store'
 import { PgProductionStopStore } from './stops/store'
 import { PgThicknessStore } from './thickness/store'
 import { requeueTaskNotices } from './tasks/notify'
@@ -93,6 +94,7 @@ async function main() {
       readCaliper: createCaliperReader(env),
     },
     productionStops: new PgProductionStopStore(sql),
+    productionHourly: new PgProductionHourlyStore(sql),
   }
   const app = createApp(deps)
   void pointWebhookHere(deps)

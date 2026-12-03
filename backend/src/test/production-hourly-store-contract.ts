@@ -1,0 +1,113 @@
+import type { ExpectStatic } from 'vitest'
+import type { HourlyReportRow, HourlyRun, ProductionHourlyStore } from '../hourly/store'
+
+const PRODUCTION = 'production@g.us'
+const OTHER = 'other@g.us'
+const QC_PHONE = '919800000011@s.whatsapp.net'
+
+const at = (minute: number) => new Date(Date.UTC(2026, 11, 3, 4, minute))
+
+export function reportRow(id: string, minute: number, overrides: Partial<HourlyReportRow> = {}): HourlyReportRow {
+  return {
+    id,
+    groupJid: PRODUCTION,
+    messageId: `m-${id}`,
+    postedAt: at(minute),
+    istDate: '2026-12-03',
+    senderJid: QC_PHONE,
+    senderName: 'Vishnupriya',
+    fromText: '9:45 am',
+    closing: false,
+    totalKg: 397.5,
+    totalFromLines: false,
+    bulkBags: 3,
+    bulkKg: 30,
+    lines: [{ brand: 'Tata Fabsta', grams: 170, variant: null, pouches: 650, kg: 110.5 }],
+    previousId: null,
+    deltaKg: 397.5,
+    minutes: 93,
+    ...overrides,
+  }
+}
+
+export function runRow(id: string, minute: number, overrides: Partial<HourlyRun> = {}): HourlyRun {
+  return {
+    id,
+    groupJid: PRODUCTION,
+    istDate: '2026-12-03',
+    status: 'open',
+    startedAt: at(minute),
+    startSource: 'start_post',
+    startMessageId: `start-${id}`,
+    anchorAt: at(minute),
+    lastReportId: null,
+    lastReporterJid: null,
+    lastReporterName: null,
+    asks: 0,
+    escalatedAt: null,
+    closedAt: null,
+    ...overrides,
+  }
+}
+
+/** The behaviour both hourly production stores share (memory in unit tests, Postgres in pg tests). */
+export async function productionHourlyStoreContract(store: ProductionHourlyStore, expect: ExpectStatic): Promise<void> {
+  // reports: one per message, read back whole
+  expect(await store.reportBefore(PRODUCTION, at(500))).toBeNull()
+  expect(await store.createReport(reportRow('r-1', 90))).toBe(true)
+  expect(await store.createReport(reportRow('r-1', 90))).toBe(false)
+  expect(await store.createReport(reportRow('r-other-id', 90, { messageId: 'm-r-1' }))).toBe(false)
+  expect(await store.getReport('r-1')).toEqual(reportRow('r-1', 90))
+  expect(await store.getReport('nope')).toBeNull()
+  await store.createReport(
+    reportRow('r-2', 150, {
+      totalKg: 796.75,
+      totalFromLines: true,
+      bulkBags: null,
+      bulkKg: null,
+      closing: true,
+      lines: [
+        { brand: 'Too Yumm', grams: 65, variant: 'Export', pouches: 1818, kg: 118.17 },
+        { brand: null, grams: 170, variant: null, pouches: 2060, kg: 350.2 },
+      ],
+      previousId: 'r-1',
+      deltaKg: 399.25,
+      minutes: 76,
+    }),
+  )
+  await store.createReport(reportRow('r-x', 140, { groupJid: OTHER }))
+  expect((await store.getReport('r-2'))?.lines).toEqual([
+    { brand: 'Too Yumm', grams: 65, variant: 'Export', pouches: 1818, kg: 118.17 },
+    { brand: null, grams: 170, variant: null, pouches: 2060, kg: 350.2 },
+  ])
+  expect(await store.getReport('r-2')).toMatchObject({ totalKg: 796.75, totalFromLines: true, bulkBags: null, closing: true, deltaKg: 399.25, minutes: 76 })
+  // the latest report before a time, in that group only
+  expect((await store.reportBefore(PRODUCTION, at(200)))?.id).toBe('r-2')
+  expect((await store.reportBefore(PRODUCTION, at(150)))?.id).toBe('r-1')
+  expect(await store.reportBefore(PRODUCTION, at(90))).toBeNull()
+  expect((await store.reportBefore(OTHER, at(200)))?.id).toBe('r-x')
+
+  // runs
+  expect(await store.latestRun(PRODUCTION)).toBeNull()
+  expect(await store.createRun(runRow('run-1', 0))).toBe(true)
+  expect(await store.createRun(runRow('run-1', 0))).toBe(false)
+  expect(await store.getRun('run-1')).toEqual(runRow('run-1', 0))
+  const moved = runRow('run-1', 0, {
+    anchorAt: at(90),
+    lastReportId: 'r-1',
+    lastReporterJid: QC_PHONE,
+    lastReporterName: 'Vishnupriya',
+    asks: 2,
+    escalatedAt: at(165),
+    status: 'closed',
+    closedAt: at(170),
+  })
+  await store.saveRun(moved)
+  expect(await store.getRun('run-1')).toEqual(moved)
+  await store.createRun(runRow('run-2', 600, { startSource: 'report', startMessageId: 'm-r-9' }))
+  await store.createRun(runRow('run-x', 700, { groupJid: OTHER }))
+  expect((await store.latestRun(PRODUCTION))?.id).toBe('run-2')
+  expect((await store.latestRun(PRODUCTION))?.startSource).toBe('report')
+  expect((await store.latestRun(OTHER))?.id).toBe('run-x')
+  expect(await store.getRun('nope')).toBeNull()
+}

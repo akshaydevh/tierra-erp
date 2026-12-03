@@ -1,0 +1,236 @@
+import type postgres from 'postgres'
+import type { ReportLine } from './parse'
+
+// Hourly production reports and the runs they belong to (migration 0024). Postgres in the app; in memory for tests.
+
+/** One hourly production report read from the production group. */
+export type HourlyReportRow = {
+  id: string
+  groupJid: string
+  messageId: string
+  /** WhatsApp's time of the post. */
+  postedAt: Date
+  /** YYYY-MM-DD in IST, of the post. */
+  istDate: string
+  senderJid: string
+  senderName: string | null
+  /** "9:45 am" from the header: when this run started. */
+  fromText: string | null
+  closing: boolean
+  totalKg: number
+  totalFromLines: boolean
+  bulkBags: number | null
+  bulkKg: number | null
+  lines: ReportLine[]
+  /** The run's report before this one; null for the run's first report. */
+  previousId: string | null
+  /** kg since the previous report (or since the run started, for the first). */
+  deltaKg: number | null
+  /** Minutes the delta covers. */
+  minutes: number | null
+}
+
+/** open: reports are due (asks at 65 min, admin and manager told at 75 min); closed: a closing report came; stale. */
+export type RunStatus = 'open' | 'closed' | 'stale'
+
+/** One production run in the production group: from "Production started" (or its first report) to its closing report. */
+export type HourlyRun = {
+  id: string
+  groupJid: string
+  istDate: string
+  status: RunStatus
+  startedAt: Date
+  /** start_post: QC's "Production started"; report: the run's first report came with no start post. */
+  startSource: 'start_post' | 'report'
+  startMessageId: string
+  /** What the 65/75-minute clock runs from: the latest report, or the start while there is none. */
+  anchorAt: Date
+  lastReportId: string | null
+  lastReporterJid: string | null
+  lastReporterName: string | null
+  /** Asks sent since the anchor. */
+  asks: number
+  /** When the admin and manager were told since the anchor. */
+  escalatedAt: Date | null
+  closedAt: Date | null
+}
+
+export interface ProductionHourlyStore {
+  /** False when that message was saved before (a webhook sent twice). */
+  createReport(report: HourlyReportRow): Promise<boolean>
+  getReport(id: string): Promise<HourlyReportRow | null>
+  /** The group's latest report posted before `before`. */
+  reportBefore(groupJid: string, before: Date): Promise<HourlyReportRow | null>
+  /** False when a run with that id exists. */
+  createRun(run: HourlyRun): Promise<boolean>
+  saveRun(run: HourlyRun): Promise<void>
+  getRun(id: string): Promise<HourlyRun | null>
+  /** The group's latest run, open or not. */
+  latestRun(groupJid: string): Promise<HourlyRun | null>
+}
+
+// index.ts builds drizzle on the same postgres client, and drizzle swaps the client's timestamp serializers for
+// pass-through ones (see thickness/store.ts): times go as ISO text cast to timestamptz, JSON as text cast to jsonb.
+const iso = (value: Date | null): string | null => (value ? value.toISOString() : null)
+const time = (value: unknown): Date | null => (value === null || value === undefined ? null : new Date(value as Date))
+const text = (value: unknown): string | null => (value === null || value === undefined ? null : String(value))
+const number = (value: unknown): number | null => (value === null || value === undefined ? null : Number(value))
+const dateText = (value: unknown): string => (value instanceof Date ? value.toISOString().slice(0, 10) : String(value).slice(0, 10))
+
+function linesFrom(value: unknown): ReportLine[] {
+  const parsed = typeof value === 'string' ? (JSON.parse(value) as unknown) : value
+  return Array.isArray(parsed) ? (parsed as ReportLine[]) : []
+}
+
+function reportFromRow(row: Record<string, unknown>): HourlyReportRow {
+  return {
+    id: String(row.id),
+    groupJid: String(row.group_jid),
+    messageId: String(row.message_id),
+    postedAt: new Date(row.posted_at as Date),
+    istDate: dateText(row.ist_date),
+    senderJid: String(row.sender_jid),
+    senderName: text(row.sender_name),
+    fromText: text(row.from_text),
+    closing: Boolean(row.closing),
+    totalKg: Number(row.total_kg),
+    totalFromLines: Boolean(row.total_from_lines),
+    bulkBags: number(row.bulk_bags),
+    bulkKg: number(row.bulk_kg),
+    lines: linesFrom(row.lines),
+    previousId: text(row.previous_id),
+    deltaKg: number(row.delta_kg),
+    minutes: number(row.minutes),
+  }
+}
+
+function runFromRow(row: Record<string, unknown>): HourlyRun {
+  return {
+    id: String(row.id),
+    groupJid: String(row.group_jid),
+    istDate: dateText(row.ist_date),
+    status: row.status as RunStatus,
+    startedAt: new Date(row.started_at as Date),
+    startSource: row.start_source as HourlyRun['startSource'],
+    startMessageId: String(row.start_message_id),
+    anchorAt: new Date(row.anchor_at as Date),
+    lastReportId: text(row.last_report_id),
+    lastReporterJid: text(row.last_reporter_jid),
+    lastReporterName: text(row.last_reporter_name),
+    asks: Number(row.asks ?? 0),
+    escalatedAt: time(row.escalated_at),
+    closedAt: time(row.closed_at),
+  }
+}
+
+export class PgProductionHourlyStore implements ProductionHourlyStore {
+  constructor(private readonly sql: postgres.Sql) {}
+
+  async createReport(report: HourlyReportRow): Promise<boolean> {
+    const rows = await this.sql`
+      insert into production_hourly_reports
+        (id, group_jid, message_id, posted_at, ist_date, sender_jid, sender_name, from_text, closing, total_kg,
+         total_from_lines, bulk_bags, bulk_kg, lines, previous_id, delta_kg, minutes)
+      values (${report.id}, ${report.groupJid}, ${report.messageId}, ${iso(report.postedAt)}::timestamptz,
+        ${report.istDate}, ${report.senderJid}, ${report.senderName}, ${report.fromText}, ${report.closing},
+        ${report.totalKg}, ${report.totalFromLines}, ${report.bulkBags}, ${report.bulkKg},
+        ${JSON.stringify(report.lines)}::text::jsonb, ${report.previousId}, ${report.deltaKg}, ${report.minutes})
+      on conflict do nothing
+      returning id`
+    return rows.length > 0
+  }
+
+  async getReport(id: string): Promise<HourlyReportRow | null> {
+    const [row] = await this.sql<Array<Record<string, unknown>>>`select * from production_hourly_reports where id = ${id}`
+    return row ? reportFromRow(row) : null
+  }
+
+  async reportBefore(groupJid: string, before: Date): Promise<HourlyReportRow | null> {
+    const [row] = await this.sql<Array<Record<string, unknown>>>`
+      select * from production_hourly_reports
+      where group_jid = ${groupJid} and posted_at < ${iso(before)}::timestamptz
+      order by posted_at desc, created_at desc limit 1`
+    return row ? reportFromRow(row) : null
+  }
+
+  async createRun(run: HourlyRun): Promise<boolean> {
+    const rows = await this.sql`
+      insert into production_hourly_runs
+        (id, group_jid, ist_date, status, started_at, start_source, start_message_id, anchor_at, last_report_id,
+         last_reporter_jid, last_reporter_name, asks, escalated_at, closed_at)
+      values (${run.id}, ${run.groupJid}, ${run.istDate}, ${run.status}, ${iso(run.startedAt)}::timestamptz,
+        ${run.startSource}, ${run.startMessageId}, ${iso(run.anchorAt)}::timestamptz, ${run.lastReportId},
+        ${run.lastReporterJid}, ${run.lastReporterName}, ${run.asks}, ${iso(run.escalatedAt)}::timestamptz,
+        ${iso(run.closedAt)}::timestamptz)
+      on conflict do nothing
+      returning id`
+    return rows.length > 0
+  }
+
+  async saveRun(run: HourlyRun): Promise<void> {
+    await this.sql`
+      update production_hourly_runs set
+        status = ${run.status}, anchor_at = ${iso(run.anchorAt)}::timestamptz, last_report_id = ${run.lastReportId},
+        last_reporter_jid = ${run.lastReporterJid}, last_reporter_name = ${run.lastReporterName}, asks = ${run.asks},
+        escalated_at = ${iso(run.escalatedAt)}::timestamptz, closed_at = ${iso(run.closedAt)}::timestamptz,
+        updated_at = now()
+      where id = ${run.id}`
+  }
+
+  async getRun(id: string): Promise<HourlyRun | null> {
+    const [row] = await this.sql<Array<Record<string, unknown>>>`select * from production_hourly_runs where id = ${id}`
+    return row ? runFromRow(row) : null
+  }
+
+  async latestRun(groupJid: string): Promise<HourlyRun | null> {
+    const [row] = await this.sql<Array<Record<string, unknown>>>`
+      select * from production_hourly_runs where group_jid = ${groupJid} order by started_at desc, created_at desc limit 1`
+    return row ? runFromRow(row) : null
+  }
+}
+
+/** The same store in memory (tests). */
+export class MemoryProductionHourlyStore implements ProductionHourlyStore {
+  readonly reports = new Map<string, HourlyReportRow>()
+  readonly runs = new Map<string, HourlyRun>()
+
+  async createReport(report: HourlyReportRow): Promise<boolean> {
+    if (this.reports.has(report.id) || [...this.reports.values()].some((row) => row.messageId === report.messageId)) return false
+    this.reports.set(report.id, structuredClone(report))
+    return true
+  }
+
+  async getReport(id: string): Promise<HourlyReportRow | null> {
+    const report = this.reports.get(id)
+    return report ? structuredClone(report) : null
+  }
+
+  async reportBefore(groupJid: string, before: Date): Promise<HourlyReportRow | null> {
+    const found = [...this.reports.values()]
+      .filter((row) => row.groupJid === groupJid && row.postedAt.getTime() < before.getTime())
+      .sort((a, b) => b.postedAt.getTime() - a.postedAt.getTime())[0]
+    return found ? structuredClone(found) : null
+  }
+
+  async createRun(run: HourlyRun): Promise<boolean> {
+    if (this.runs.has(run.id)) return false
+    this.runs.set(run.id, structuredClone(run))
+    return true
+  }
+
+  async saveRun(run: HourlyRun): Promise<void> {
+    if (this.runs.has(run.id)) this.runs.set(run.id, structuredClone(run))
+  }
+
+  async getRun(id: string): Promise<HourlyRun | null> {
+    const run = this.runs.get(id)
+    return run ? structuredClone(run) : null
+  }
+
+  async latestRun(groupJid: string): Promise<HourlyRun | null> {
+    const found = [...this.runs.values()]
+      .filter((row) => row.groupJid === groupJid)
+      .sort((a, b) => b.startedAt.getTime() - a.startedAt.getTime())[0]
+    return found ? structuredClone(found) : null
+  }
+}

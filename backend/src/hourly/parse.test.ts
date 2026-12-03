@@ -1,0 +1,183 @@
+import { describe, expect, it } from 'vitest'
+import { isProductionStart, lineKey, lineLabel, readHourlyReport } from './parse'
+
+// Reports as QC posts them in the Tierra - Production group (Jan – Nov 2026).
+
+describe('reading the hourly production report', () => {
+  it('reads brands, packs, bulk bags and the total', () => {
+    const report = readHourlyReport(`*Production report from 9:45am to till now*
+
+*Tata Fabsta*
+
+170g - 2060Pouches = 350.2 kg
+
+*Brahmins*
+
+150g - 1877 pouches = 281.55 kg
+
+*Granamma*
+
+250g - 260 pouches = 65 kg
+
+#Bulk bag -10 bags =100kg
+(Approx. 10kg)
+
+*Total production = 796.75 kg*`)
+    expect(report).toEqual({
+      fromText: '9:45 am',
+      fromMinutes: 9 * 60 + 45,
+      closing: false,
+      lines: [
+        { brand: 'Tata Fabsta', grams: 170, variant: null, pouches: 2060, kg: 350.2 },
+        { brand: 'Brahmins', grams: 150, variant: null, pouches: 1877, kg: 281.55 },
+        { brand: 'Granamma', grams: 250, variant: null, pouches: 260, kg: 65 },
+      ],
+      bulkBags: 10,
+      bulkKg: 100,
+      totalKg: 796.75,
+      totalFromLines: false,
+    })
+  })
+
+  it('keeps Domestic and Export packs apart and reads thousands separators', () => {
+    const report = readHourlyReport(`*Production report from 11:30 am to till now*
+
+*Too Yumm Citrus Pepper*
+
+65g (Domestic)- 16,060 pouches = 1,043.9 kg
+
+65g (Export)- 1818 pouches = 118.17 kg
+
+Bulk bags = 16 bags = 160kg (10kg approx.)
+
+*Total production = 1322.07 kg*`)
+    expect(report?.lines).toEqual([
+      { brand: 'Too Yumm Citrus Pepper', grams: 65, variant: 'Domestic', pouches: 16060, kg: 1043.9 },
+      { brand: 'Too Yumm Citrus Pepper', grams: 65, variant: 'Export', pouches: 1818, kg: 118.17 },
+    ])
+    expect(report?.bulkBags).toBe(16)
+    expect(report?.totalKg).toBe(1322.07)
+    const [domestic, exportPack] = report!.lines
+    expect(lineKey(domestic!)).not.toBe(lineKey(exportPack!))
+    expect(lineLabel(exportPack!)).toBe('Too Yumm Citrus Pepper 65g Export')
+  })
+
+  it('reads "75g Export - …", "60g = …" and Kg in capitals; brand sub-totals are not the total', () => {
+    const report = readHourlyReport(`Production report from 10:24 am to till now
+
+TOO YUMM Masala
+
+ 75g - 12838 pouches = 962.85 kg
+
+TOO YUMM Korean
+
+75g Domestic - 11,152 pouches = 836.4 kg
+
+75g Export - 3225 pouches = 241.875 kg
+
+#Bulk bag = 2 bag = 20kg (Approx.10kg)
+
+ Too Yumm Korean Production = 1,098.275 kg
+
+ Total Production = 2,061.125 Kg`)
+    expect(report?.lines.map(lineLabel)).toEqual(['TOO YUMM Masala 75g', 'TOO YUMM Korean 75g Domestic', 'TOO YUMM Korean 75g Export'])
+    expect(report?.bulkBags).toBe(2)
+    expect(report?.totalKg).toBe(2061.125)
+  })
+
+  it('takes the pack size from the brand line when the line has none', () => {
+    const report = readHourlyReport(`Production report from 10:40 am to 6:47pm
+
+Reliance
+
+100g - 563 Pouches = 56.3 kg
+
+500g - 759 pouches = 379.5 kg
+
+Reliance Total Production = 435.8 kg
+
+Flipkart 170g
+
+3,481 pouches =  591.77 kg
+
+Too Yumm Korean 75g
+
+7,723 pouches = 579.225 kg
+
+Total production = 1,606.795kg`)
+    expect(report?.lines.map((line) => [lineLabel(line), line.pouches])).toEqual([
+      ['Reliance 100g', 563],
+      ['Reliance 500g', 759],
+      ['Flipkart 170g', 3481],
+      ['Too Yumm Korean 75g', 7723],
+    ])
+    expect(report?.totalKg).toBe(1606.795)
+    expect(report?.closing).toBe(true)
+  })
+
+  it('a closing header ends the run; "till now" does not', () => {
+    const closing = readHourlyReport(`*Production report from 01:14 pm to 11:45 pm*
+
+ *Tata Fabsta*
+
+170g - 13,395 Pouches = 2,277.15 kg
+
+500g - 1,892 pouches = 946 kg
+
+*Total production = 3,223.15 kg*`)
+    expect(closing?.closing).toBe(true)
+    expect(closing?.fromText).toBe('1:14 pm')
+    expect(readHourlyReport('*Production report from 01:14 pm to till now*\n\n170g - 1045 Pouches = 177.65 kg\n\n*Total production =  212.65kg*')?.closing).toBe(false)
+  })
+
+  it('reads a run that started late at night', () => {
+    const report = readHourlyReport('*Production report from 10:40 am to 1:22am*\n\n*Let\'s Try*\n\n60g = 45,926 pouches = 2,755.56kg\n\n*Total production = 2,755.56kg*')
+    expect(report?.fromMinutes).toBe(10 * 60 + 40)
+    expect(report?.closing).toBe(true)
+    expect(report?.lines).toEqual([{ brand: "Let's Try", grams: 60, variant: null, pouches: 45926, kg: 2755.56 }])
+  })
+
+  it('reads bulk bags split over two lines, without a kg figure, and one line per brand', () => {
+    expect(readHourlyReport('*Production report from 11:30 am to till now*\n\n*Snackable*\n\n 300g - 1265 pouches = 379.5 kg\n\nBulk Bags = 4\n bags = 48 kg(12 kg approx.)\n\n *Total Production = 427.5 Kg*')).toMatchObject({
+      bulkBags: 4,
+      bulkKg: 48,
+      totalKg: 427.5,
+    })
+    expect(readHourlyReport('Production report from 10:31 am to till now\n\nTata Fabsta\n170g - 9311 Pouches = 1582.87 Kg\n# Bulk bags - 3 bags ( approx 12 kg ) \nTotal production = 1618.87 kg')).toMatchObject({
+      bulkBags: 3,
+      bulkKg: null,
+      totalKg: 1618.87,
+    })
+    const twoBrands = readHourlyReport(
+      'Production report from 11:30 am to till now\n\nKappo tangy tomato\nBase Bulk bags = 38 = 456 kg (approx 12 kg)\nKappo dynamite\n40g = 510 pouches = 20.4 kg\nBulk bags = 15 = 180 kg (approx 12 kg)\nTotal production = 656.4 kg',
+    )
+    expect(twoBrands).toMatchObject({ bulkBags: 53, bulkKg: 636, totalKg: 656.4 })
+    expect(twoBrands?.lines).toEqual([{ brand: 'Kappo dynamite', grams: 40, variant: null, pouches: 510, kg: 20.4 }])
+  })
+
+  it('adds up the lines when the total line is missing', () => {
+    const report = readHourlyReport('*Production report from 12:21 pm to till now*\n\n*ITC - Salted*\n\n35g - 6197 Pouches = 216.895 kg ( 1.9mm thickness )\n\n35g - 4073 pouches = 142.555 kg  (1.7 mm thickness )')
+    expect(report?.totalKg).toBe(359.45)
+    expect(report?.totalFromLines).toBe(true)
+    expect(report?.lines[0]?.brand).toBe('ITC - Salted')
+  })
+
+  it('is not a report without the header, or without any figure', () => {
+    expect(readHourlyReport('Production started')).toBeNull()
+    expect(readHourlyReport('Packing completed\n170g - 300 pouches = 51 kg')).toBeNull()
+    expect(readHourlyReport('Production report will be shared shortly')).toBeNull()
+    expect(readHourlyReport(null)).toBeNull()
+  })
+})
+
+describe('the run start', () => {
+  it('is QC\'s "Production started", not a restart or a packing machine', () => {
+    expect(isProductionStart('Production started')).toBe(true)
+    expect(isProductionStart('*Production started*')).toBe(true)
+    expect(isProductionStart('Production has started (MOM MM 80g)')).toBe(true)
+    expect(isProductionStart('Production restarted')).toBe(false)
+    expect(isProductionStart('Restarted')).toBe(false)
+    expect(isProductionStart('P2 production started')).toBe(false)
+    expect(isProductionStart('Production stopped')).toBe(false)
+  })
+})

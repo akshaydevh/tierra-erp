@@ -26,6 +26,16 @@ export const GROUP_PROCESSES = [
     description: 'Tierra Bot logs each "Production stopped" and "Restarted" posted here. On the restart it replies here with how long production was stopped and tags whoever posted the stop and the restart. It asks why production stopped if no reason was posted, and what was done to fix it; answers are replies to its message. A stop with no restart after 60 min gets one question. Packing machine (P1–P3) stops are not counted.',
   },
   {
+    id: 'production_hourly',
+    label: 'Hourly production reports',
+    description: 'Tierra Bot reads the hourly "Production report" posted here and sends each hour\'s output to the hourly output group. From "Production started" (here or in the production stops group) until a report closes the run ("to 11:45 pm"), a report is due every hour: 65 min with no report, Tierra Bot asks here, tagging who posted the last one (again every 65 min, 3 times at most); at 75 min it tags the admin and the manager here.',
+  },
+  {
+    id: 'production_hourly_report',
+    label: 'Hourly output report',
+    description: 'Each hourly production report read from the production group is posted here as the output since the report before it: kg (and kg/h), pouches per pack and bulk bags, with the run\'s total so far.',
+  },
+  {
     id: 'thickness_report',
     label: 'Thickness SD report',
     description: 'Each thickness check read from the QC group is posted here: the readings, average, SD, how many slices are outside the band and the share expected off-band. The admin gets a DM when more than 5% of slices are expected off-band.',

@@ -1,0 +1,326 @@
+import { describe, expect, it, vi } from 'vitest'
+import type { AgentDeps } from '../agent/deps'
+import { ensureTierraPrefix } from '../agent/send'
+import { MemoryStore } from '../db/memory'
+import { runDueJobs } from '../jobs/worker'
+import type { EvolutionClient, GroupParticipant } from '../whatsapp/evolution'
+import type { IncomingMessage } from '../whatsapp/parse'
+import { MemoryProductionHourlyStore } from './store'
+import { fromTime, hourlyText, noteHourlyPost } from './workflow'
+
+const QC = '120363000000002@g.us'
+const PRODUCTION = '120363000000003@g.us'
+const OUTPUT = '120363000000009@g.us'
+const VISHNU = '919800000012@s.whatsapp.net'
+const ANJALI = '919800000011@s.whatsapp.net'
+const ADMIN_PHONE = '919800000001'
+const MANAGER_PHONE = '919800000002'
+const T0 = new Date('2026-11-19T09:45:00+05:30')
+const minutes = (n: number) => new Date(T0.getTime() + n * 60_000)
+
+type Sent = { number: string; text: string; mentions: string[] }
+
+async function setup(options: { participants?: GroupParticipant[]; outputGroup?: boolean } = {}) {
+  const store = new MemoryStore('hash')
+  const hourly = new MemoryProductionHourlyStore()
+  const sent: Sent[] = []
+  const clock = { now: new Date(T0) }
+  const evolution = {
+    fetchAllGroups: async () => [
+      { id: QC, subject: 'Qc Dept Tierra', size: 30 },
+      { id: PRODUCTION, subject: 'Tierra - Production', size: 40 },
+      { id: OUTPUT, subject: 'Tierra Hourly Output', size: 5 },
+    ],
+    fetchGroupParticipants: vi.fn(async () => options.participants ?? []),
+    sendText: async (number: string, text: string, mentions: string[] = []) => {
+      sent.push({ number, text, mentions })
+      return { messageId: `out-${sent.length}` }
+    },
+    sendReaction: async () => undefined,
+  } as unknown as EvolutionClient
+  const deps = {
+    store,
+    evolution,
+    sapSql: (() => []) as unknown as AgentDeps['sapSql'],
+    enqueue: async (job) => Boolean(await store.enqueueJob(job)),
+    botMode: 'dedicated',
+    now: () => clock.now,
+    productionHourly: hourly,
+  } as AgentDeps
+  await store.saveWaGroup(QC, { subject: 'Qc Dept Tierra', processes: ['thickness_watch', 'production_stops'] })
+  await store.saveWaGroup(PRODUCTION, { subject: 'Tierra - Production', processes: ['production_hourly'] })
+  if (options.outputGroup !== false) await store.saveWaGroup(OUTPUT, { subject: 'Tierra Hourly Output', processes: ['production_hourly_report'] })
+  // the seeded admin (Alex) and manager (Joshy), each with a WhatsApp number; the office account has none
+  const accounts = await store.listAccountLinks()
+  await store.saveRelation({ userId: accounts.find((account) => account.role === 'admin')!.id, phoneNumber: ADMIN_PHONE })
+  await store.saveRelation({ userId: accounts.find((account) => account.role === 'manager')!.id, phoneNumber: MANAGER_PHONE })
+  return { deps, store, hourly, sent, clock, evolution }
+}
+
+type Ctx = Awaited<ReturnType<typeof setup>>
+
+let counter = 0
+function post(text: string, options: { at?: Date; sender?: string; name?: string; remoteJid?: string } = {}): IncomingMessage {
+  counter += 1
+  const at = options.at ?? T0
+  const sender = options.sender ?? VISHNU
+  return {
+    id: `msg-${counter}`,
+    remoteJid: options.remoteJid ?? PRODUCTION,
+    fromMe: false,
+    text,
+    quotedText: null,
+    quotedId: null,
+    quotedParticipant: null,
+    mentionedJids: [],
+    participantJid: `21${sender.slice(2, 12)}@lid`,
+    participantAltJid: sender,
+    aliasJid: null,
+    control: false,
+    kind: 'text',
+    reaction: null,
+    pdf: null,
+    raw: { key: { id: `msg-${counter}` }, pushName: options.name ?? '~ Vishnupriya', messageTimestamp: Math.floor(at.getTime() / 1000), message: { conversation: text } },
+    embeddedBase64: null,
+  }
+}
+
+async function say(ctx: Ctx, text: string, at: Date, options: Parameters<typeof post>[1] = {}) {
+  ctx.clock.now = at
+  const message = post(text, { ...options, at })
+  await noteHourlyPost(ctx.deps, message)
+  return message
+}
+
+async function settle(ctx: Ctx, at = new Date(ctx.clock.now.getTime() + 1000)) {
+  ctx.clock.now = at
+  await runDueJobs(ctx.deps, at)
+}
+
+const to = (ctx: Ctx, jid: string) => ctx.sent.filter((row) => row.number === jid)
+
+// 19 Nov 2026 as posted (Tata Fabsta / Brahmins / Granamma)
+const REPORT_1 = `*Production report from 9:45am to till now*
+
+*Tata Fabsta*
+
+170g - 650 Pouches = 110.5 kg
+
+*Brahmins*
+
+150g - 1430 pouches = 214.5 kg
+
+*Granamma*
+
+250g - 170 pouches = 42.5 kg
+
+#Bulk bag -3 bags =30kg
+(Approx. 10kg)
+
+*Total production = 397.5 kg*`
+
+const REPORT_2 = `*Production report from 9:45am to till now*
+
+*Tata Fabsta*
+
+170g - 2060Pouches = 350.2 kg
+
+*Brahmins*
+
+150g - 1877 pouches = 281.55 kg
+
+*Granamma*
+
+250g - 260 pouches = 65 kg
+
+#Bulk bag -10 bags =100kg
+(Approx. 10kg)
+
+*Total production = 796.75 kg*`
+
+describe('hourly production output', () => {
+  it('posts each report as the output since the one before it to the hourly output group', async () => {
+    const ctx = await setup()
+    await say(ctx, REPORT_1, new Date('2026-11-19T11:18:00+05:30'))
+    await settle(ctx)
+    await say(ctx, REPORT_2, new Date('2026-11-19T12:34:00+05:30'), { sender: ANJALI, name: 'Anjali' })
+    await settle(ctx)
+
+    const out = to(ctx, OUTPUT)
+    expect(out).toHaveLength(2)
+    expect(out[0]!.text).toBe(
+      ensureTierraPrefix(
+        [
+          '*Production 11:18* · first report, 9:45 am–11:18 (1 h 33 min)',
+          '*397.5 kg* · 256.5 kg/h',
+          'Pouches: Tata Fabsta 170g 650 · Brahmins 150g 1,430 · Granamma 250g 170',
+          'Bulk bags: 3',
+        ].join('\n'),
+      ),
+    )
+    expect(out[1]!.text).toBe(
+      ensureTierraPrefix(
+        [
+          '*Production 12:34* · last 1 h 16 min (11:18–12:34)',
+          '*+399.3 kg* · 315.2 kg/h',
+          'Pouches: Tata Fabsta 170g +1,410 · Brahmins 150g +447 · Granamma 250g +90',
+          'Bulk bags: +7 (now 10)',
+          'Since 9:45 am: 796.8 kg',
+        ].join('\n'),
+      ),
+    )
+    // nothing is said in the production group while reports come on time
+    expect(to(ctx, PRODUCTION)).toHaveLength(0)
+    const saved = [...ctx.hourly.reports.values()].sort((a, b) => a.postedAt.getTime() - b.postedAt.getTime())
+    expect(saved.map((row) => [row.deltaKg, row.minutes, row.previousId])).toEqual([
+      [397.5, 93, null],
+      [399.25, 76, saved[0]!.id],
+    ])
+  })
+
+  it('asks at 65 min after "Production started" in the QC group, and tags the admin and manager at 75 min', async () => {
+    const ctx = await setup({ participants: [{ lid: null, phoneJid: `${ADMIN_PHONE}@s.whatsapp.net` }, { lid: null, phoneJid: `${MANAGER_PHONE}@s.whatsapp.net` }] })
+    await say(ctx, 'Production started', T0, { remoteJid: QC })
+    await settle(ctx, minutes(64))
+    expect(ctx.sent).toHaveLength(0)
+
+    await settle(ctx, minutes(65))
+    expect(ctx.sent).toEqual([
+      {
+        number: PRODUCTION,
+        text: ensureTierraPrefix('Production started at 09:45 and no production report has been posted for 1 h 5 min. Please post the production report.'),
+        mentions: [],
+      },
+    ])
+
+    await settle(ctx, minutes(75))
+    expect(ctx.sent).toHaveLength(2)
+    expect(ctx.sent[1]).toEqual({
+      number: PRODUCTION,
+      text: ensureTierraPrefix(`@${ADMIN_PHONE} @${MANAGER_PHONE} Production started at 09:45 and no production report has been posted for 1 h 15 min.`),
+      mentions: [ADMIN_PHONE, MANAGER_PHONE],
+    })
+  })
+
+  it('after a report the clock restarts: the ask tags who posted it, again every 65 min (3 at most), the admin and manager once', async () => {
+    const ctx = await setup()
+    const first = new Date('2026-11-19T11:18:00+05:30')
+    await say(ctx, REPORT_1, first)
+    await settle(ctx)
+    const later = (n: number) => new Date(first.getTime() + n * 60_000)
+
+    await settle(ctx, later(65))
+    expect(to(ctx, PRODUCTION).at(-1)).toEqual({
+      number: PRODUCTION,
+      text: ensureTierraPrefix(`@919800000012 The last production report was at 11:18, 1 h 5 min ago. Please post the production report.`),
+      mentions: ['919800000012'],
+    })
+    await settle(ctx, later(75))
+    expect(to(ctx, PRODUCTION).at(-1)?.text).toBe(
+      ensureTierraPrefix(`@${ADMIN_PHONE} @${MANAGER_PHONE} No production report for 1 h 15 min: the last one was at 11:18 (posted by Vishnupriya).`),
+    )
+    await settle(ctx, later(130))
+    await settle(ctx, later(140))
+    await settle(ctx, later(195))
+    await settle(ctx, later(260))
+    await settle(ctx, later(400))
+    const texts = to(ctx, PRODUCTION).map((row) => row.text)
+    expect(texts.filter((text) => text.includes('Please post the production report'))).toHaveLength(3)
+    expect(texts.filter((text) => text.includes(`@${ADMIN_PHONE}`))).toHaveLength(1)
+  })
+
+  it('a report before 65 min means no ask; the next report restarts the clock', async () => {
+    const ctx = await setup()
+    await say(ctx, 'Production started', T0, { remoteJid: QC })
+    await say(ctx, REPORT_1, minutes(60))
+    await settle(ctx, minutes(66))
+    await settle(ctx, minutes(80))
+    expect(to(ctx, PRODUCTION)).toHaveLength(0)
+    await say(ctx, REPORT_2, minutes(120))
+    await settle(ctx, minutes(176))
+    expect(to(ctx, PRODUCTION)).toHaveLength(0)
+    await settle(ctx, minutes(186))
+    expect(to(ctx, PRODUCTION)).toHaveLength(1)
+    expect(to(ctx, PRODUCTION)[0]!.text).toContain('The last production report was at 11:45, 1 h 6 min ago.')
+  })
+
+  it('a report whose header closes the run ends the asks', async () => {
+    const ctx = await setup()
+    await say(ctx, REPORT_1, minutes(90))
+    await say(ctx, REPORT_2.replace('to till now', 'to 11:45 pm'), minutes(150))
+    await settle(ctx, minutes(600))
+    expect(to(ctx, PRODUCTION)).toHaveLength(0)
+    expect(to(ctx, OUTPUT).at(-1)?.text).toContain('Last report of this run.')
+    expect([...ctx.hourly.runs.values()].map((run) => run.status)).toEqual(['closed'])
+  })
+
+  it('DMs the admin or manager when they are not in the production group', async () => {
+    const ctx = await setup({ participants: [{ lid: null, phoneJid: `${ADMIN_PHONE}@s.whatsapp.net` }, { lid: null, phoneJid: '919800000099@s.whatsapp.net' }] })
+    await say(ctx, 'Production started', T0, { remoteJid: QC })
+    await settle(ctx, minutes(75))
+    expect(to(ctx, PRODUCTION).at(-1)).toMatchObject({ text: expect.stringContaining(`@${ADMIN_PHONE} Production started at 09:45`), mentions: [ADMIN_PHONE] })
+    expect(to(ctx, MANAGER_PHONE)).toEqual([
+      {
+        number: MANAGER_PHONE,
+        text: ensureTierraPrefix('Tierra - Production: Production started at 09:45 and no production report has been posted for 1 h 15 min.'),
+        mentions: [],
+      },
+    ])
+  })
+
+  it('flags a total lower than the last report instead of posting negative output', async () => {
+    const ctx = await setup()
+    await say(ctx, REPORT_2, minutes(90))
+    await say(ctx, REPORT_1, minutes(150))
+    await settle(ctx)
+    expect(to(ctx, OUTPUT).at(-1)?.text).toContain('Total is 399.3 kg lower than the report at 11:15 (796.8 → 397.5 kg): a correction?')
+  })
+
+  it('counts a report sent twice once, ignores other groups and its own posts, and posts nothing without an output group', async () => {
+    const ctx = await setup({ outputGroup: false })
+    const message = post(REPORT_1, { at: minutes(90) })
+    ctx.clock.now = minutes(90)
+    await noteHourlyPost(ctx.deps, message)
+    await noteHourlyPost(ctx.deps, message)
+    await say(ctx, REPORT_2, minutes(100), { remoteJid: QC })
+    await noteHourlyPost(ctx.deps, { ...post(ensureTierraPrefix(REPORT_2), { at: minutes(110) }) })
+    await settle(ctx)
+    expect(ctx.hourly.reports.size).toBe(1)
+    expect(ctx.sent).toHaveLength(0)
+  })
+
+  it('a "Production started" while a run is open, or a restart, opens nothing new', async () => {
+    const ctx = await setup()
+    await say(ctx, 'Production started', T0, { remoteJid: QC })
+    await say(ctx, 'Restarted', minutes(20), { remoteJid: QC })
+    await say(ctx, 'Production started', minutes(40), { remoteJid: QC })
+    expect(ctx.hourly.runs.size).toBe(1)
+  })
+})
+
+describe('the run start time from the header', () => {
+  it('is that time on the post\'s day, or the day before for a run past midnight', () => {
+    expect(fromTime({ fromMinutes: 9 * 60 + 45 }, new Date('2026-11-19T11:18:00+05:30'))).toEqual(new Date('2026-11-19T09:45:00+05:30'))
+    expect(fromTime({ fromMinutes: 22 * 60 + 40 }, new Date('2026-11-20T01:22:00+05:30'))).toEqual(new Date('2026-11-19T22:40:00+05:30'))
+    expect(fromTime({ fromMinutes: null }, T0)).toBeNull()
+  })
+})
+
+describe('the hourly output text', () => {
+  it('names a missing report gap in hours', () => {
+    const base = {
+      groupJid: PRODUCTION,
+      istDate: '2026-11-19',
+      senderJid: VISHNU,
+      senderName: null,
+      fromText: '9:45 am',
+      closing: false,
+      totalFromLines: false,
+      bulkKg: null,
+      previousId: null,
+    }
+    const previous = { ...base, id: 'a', messageId: 'a', postedAt: new Date('2026-11-19T19:49:00+05:30'), totalKg: 2700, bulkBags: 5, lines: [], deltaKg: null, minutes: null }
+    const report = { ...base, id: 'b', messageId: 'b', postedAt: new Date('2026-11-19T23:49:00+05:30'), totalKg: 3082.3, bulkBags: 5, lines: [], deltaKg: 382.3, minutes: 240, previousId: 'a' }
+    expect(hourlyText(report, previous).split('\n').slice(0, 2)).toEqual(['*Production 23:49* · last 4 h (19:49–23:49)', '*+382.3 kg* · 95.6 kg/h'])
+  })
+})

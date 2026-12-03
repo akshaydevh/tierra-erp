@@ -1988,6 +1988,8 @@ describe('roles and sign-in', () => {
         expect.objectContaining({ id: 'agent', label: 'Agent enabled' }),
         expect.objectContaining({ id: 'thickness_watch', label: 'Thickness readings (QC)' }),
         expect.objectContaining({ id: 'production_stops', label: 'Production stops' }),
+        expect.objectContaining({ id: 'production_hourly', label: 'Hourly production reports' }),
+        expect.objectContaining({ id: 'production_hourly_report', label: 'Hourly output report' }),
         expect.objectContaining({ id: 'thickness_report', label: 'Thickness SD report' }),
       ],
     })
