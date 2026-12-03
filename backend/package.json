@@ -13,6 +13,7 @@
     "create-admin": "tsx src/scripts/create-admin.ts",
     "eval": "tsx src/scripts/eval.ts",
     "thickness-eval": "tsx src/scripts/thickness-eval.ts",
+    "stops-eval": "tsx src/scripts/stops-eval.ts",
     "try-tools": "tsx src/scripts/try-tools.ts"
   },
   "dependencies": {

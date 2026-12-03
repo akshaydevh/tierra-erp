@@ -13,7 +13,7 @@ import type { ChatModel } from './llm'
 import type { PhotoRead } from './packet-reader'
 import type { ThicknessDeps } from '../thickness/workflow'
 import type { ProductionHourlyStore } from '../hourly/store'
-import type { ProductionStopStore } from '../stops/store'
+import type { ProductionStopDeps } from '../stops/workflow'
 
 export type AgentDeps = {
   store: Store
@@ -47,7 +47,7 @@ export type AgentDeps = {
   /** Slice-thickness SD from the QC group's caliper photos (thickness/workflow.ts). Absent: QC posts are not read. */
   thickness?: ThicknessDeps | null
   /** Production stops posted in a group with the production_stops process (stops/workflow.ts). Absent: not logged. */
-  productionStops?: ProductionStopStore | null
+  productionStops?: ProductionStopDeps | null
   /** Hourly production reports read from a group with the production_hourly process (hourly/workflow.ts). Absent: not read. */
   productionHourly?: ProductionHourlyStore | null
 }

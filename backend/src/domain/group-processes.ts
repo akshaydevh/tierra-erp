@@ -23,7 +23,7 @@ export const GROUP_PROCESSES = [
   {
     id: 'production_stops',
     label: 'Production stops',
-    description: 'Tierra Bot logs each "Production stopped" and "Restarted" posted here. On the restart it replies here with how long production was stopped and tags whoever posted the stop and the restart. It asks why production stopped if no reason was posted, and what was done to fix it; answers are replies to its message. A stop with no restart after 60 min gets one question. Packing machine (P1–P3) stops are not counted.',
+    description: 'Tierra Bot logs each "Production stopped" and "Restarted" posted here, and makes sure each stop has the time stopped, a specific reason and what was rectified. On the restart it replies here with how long production was stopped, tagging whoever posted the stop and the restart, and asks for whatever is missing; answers are replies to its message. Vague answers ("issue", "done") get a pointed question, an unanswered one is asked again after 30 min, at most 3 times each. When all three are in it posts "Stop logged". A stop with no restart after 60 min gets one question. Packing machine (P1–P3) stops are not counted.',
   },
   {
     id: 'production_hourly',

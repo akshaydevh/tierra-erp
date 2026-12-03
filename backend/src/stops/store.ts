@@ -1,6 +1,7 @@
 import type postgres from 'postgres'
+import type { CauseCategory } from './reply-check'
 
-// Where production stops are kept (migration 0023). Postgres in the app; an in-memory copy for tests.
+// Where production stops are kept (migrations 0023 and 0025). Postgres in the app; an in-memory copy for tests.
 
 export type StopStatus = 'open' | 'restarted' | 'completed' | 'superseded' | 'stale'
 /** stop_post: the stop post named it; follow_up: a later post by the same people; reply: a reply to Tierra Bot. */
@@ -22,6 +23,11 @@ export type ProductionStop = {
   causeSource: CauseSource | null
   causeMessageId: string | null
   causeByJid: string | null
+  /** Whether the reason is specific; null until it is checked. */
+  causeClear: boolean | null
+  causeCategory: CauseCategory | null
+  /** How many times Tierra Bot asked for the reason. */
+  causeAsks: number
   restartedAt: Date | null
   restartMessageId: string | null
   restartText: string | null
@@ -32,8 +38,16 @@ export type ProductionStop = {
   fix: string | null
   fixMessageId: string | null
   fixByJid: string | null
+  /** Whether what was rectified is specific; null until it is checked. */
+  fixClear: boolean | null
+  /** How many times Tierra Bot asked what was rectified. */
+  fixAsks: number
+  /** When the time stopped, a specific reason and a specific fix were all in. */
+  loggedAt: Date | null
   /** What Tierra Bot last asked about this stop in the group. */
   lastQuestion: 'cause' | 'fix' | null
+  /** When it last asked, or someone answered that it is not known yet: unanswered, it asks again 30 min later. */
+  askedAt: Date | null
   /** When Tierra Bot asked about a stop with no restart after 60 min. */
   remindedAt: Date | null
   /** When the stop stopped being open (restarted, completed, superseded or stale). */
@@ -81,6 +95,9 @@ function fromRow(row: Record<string, unknown>): ProductionStop {
     causeSource: (row.cause_source as CauseSource | null) ?? null,
     causeMessageId: text(row.cause_message_id),
     causeByJid: text(row.cause_by_jid),
+    causeClear: row.cause_clear === null || row.cause_clear === undefined ? null : Boolean(row.cause_clear),
+    causeCategory: (row.cause_category as CauseCategory | null) ?? null,
+    causeAsks: Number(row.cause_asks ?? 0),
     restartedAt: time(row.restarted_at),
     restartMessageId: text(row.restart_message_id),
     restartText: text(row.restart_text),
@@ -90,7 +107,11 @@ function fromRow(row: Record<string, unknown>): ProductionStop {
     fix: text(row.fix),
     fixMessageId: text(row.fix_message_id),
     fixByJid: text(row.fix_by_jid),
+    fixClear: row.fix_clear === null || row.fix_clear === undefined ? null : Boolean(row.fix_clear),
+    fixAsks: Number(row.fix_asks ?? 0),
+    loggedAt: time(row.logged_at),
     lastQuestion: (row.last_question as ProductionStop['lastQuestion']) ?? null,
+    askedAt: time(row.asked_at),
     remindedAt: time(row.reminded_at),
     closedAt: time(row.closed_at),
   }
@@ -103,10 +124,11 @@ export class PgProductionStopStore implements ProductionStopStore {
     const rows = await this.sql`
       insert into production_stops
         (id, group_jid, ist_date, status, stopped_at, stop_message_id, stop_text, stopped_by_jid, stopped_by_name,
-         cause, cause_source, cause_message_id, cause_by_jid)
+         cause, cause_source, cause_message_id, cause_by_jid, cause_clear, cause_category, cause_asks)
       values (${stop.id}, ${stop.groupJid}, ${stop.istDate}, ${stop.status}, ${iso(stop.stoppedAt)}::timestamptz,
         ${stop.stopMessageId}, ${stop.stopText}, ${stop.stoppedByJid}, ${stop.stoppedByName}, ${stop.cause},
-        ${stop.causeSource}, ${stop.causeMessageId}, ${stop.causeByJid})
+        ${stop.causeSource}, ${stop.causeMessageId}, ${stop.causeByJid}, ${stop.causeClear}, ${stop.causeCategory},
+        ${stop.causeAsks})
       on conflict do nothing
       returning id`
     return rows.length > 0
@@ -117,11 +139,13 @@ export class PgProductionStopStore implements ProductionStopStore {
       update production_stops set
         status = ${stop.status}, cause = ${stop.cause}, cause_source = ${stop.causeSource},
         cause_message_id = ${stop.causeMessageId}, cause_by_jid = ${stop.causeByJid},
+        cause_clear = ${stop.causeClear}, cause_category = ${stop.causeCategory}, cause_asks = ${stop.causeAsks},
         restarted_at = ${iso(stop.restartedAt)}::timestamptz, restart_message_id = ${stop.restartMessageId},
         restart_text = ${stop.restartText}, restarted_by_jid = ${stop.restartedByJid},
         restarted_by_name = ${stop.restartedByName}, minutes = ${stop.minutes}, fix = ${stop.fix},
         fix_message_id = ${stop.fixMessageId}, fix_by_jid = ${stop.fixByJid},
-        last_question = ${stop.lastQuestion}, reminded_at = ${iso(stop.remindedAt)}::timestamptz, closed_at = ${iso(stop.closedAt)}::timestamptz,
+        fix_clear = ${stop.fixClear}, fix_asks = ${stop.fixAsks}, logged_at = ${iso(stop.loggedAt)}::timestamptz,
+        last_question = ${stop.lastQuestion}, asked_at = ${iso(stop.askedAt)}::timestamptz, reminded_at = ${iso(stop.remindedAt)}::timestamptz, closed_at = ${iso(stop.closedAt)}::timestamptz,
         updated_at = now()
       where id = ${stop.id}`
   }

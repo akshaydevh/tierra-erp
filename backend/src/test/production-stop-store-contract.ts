@@ -23,6 +23,9 @@ export function stopRow(id: string, minute: number, overrides: Partial<Productio
     causeSource: null,
     causeMessageId: null,
     causeByJid: null,
+    causeClear: null,
+    causeCategory: null,
+    causeAsks: 0,
     restartedAt: null,
     restartMessageId: null,
     restartText: null,
@@ -32,7 +35,11 @@ export function stopRow(id: string, minute: number, overrides: Partial<Productio
     fix: null,
     fixMessageId: null,
     fixByJid: null,
+    fixClear: null,
+    fixAsks: 0,
+    loggedAt: null,
     lastQuestion: null,
+    askedAt: null,
     remindedAt: null,
     closedAt: null,
     ...overrides,
@@ -84,14 +91,21 @@ export async function productionStopStoreContract(store: ProductionStopStore, ex
     causeSource: 'reply',
     causeMessageId: 'm-answer',
     causeByJid: VISHNU,
+    causeClear: true,
+    causeCategory: 'slicer',
+    causeAsks: 2,
     minutes: 12.5,
+    fixClear: false,
+    fixAsks: 1,
+    loggedAt: at(58),
     lastQuestion: 'fix',
+    askedAt: at(57),
     remindedAt: at(31),
   })
   await store.saveStop(saved)
   expect(await store.getStop('ps-2')).toEqual(saved)
-  await store.saveStop({ ...saved, status: 'superseded', fix: null, fixMessageId: null, fixByJid: null, lastQuestion: null, remindedAt: null })
-  expect(await store.getStop('ps-2')).toMatchObject({ status: 'superseded', fix: null, lastQuestion: null, remindedAt: null, minutes: 12.5 })
+  await store.saveStop({ ...saved, status: 'superseded', fix: null, fixMessageId: null, fixByJid: null, fixClear: null, loggedAt: null, lastQuestion: null, askedAt: null, remindedAt: null })
+  expect(await store.getStop('ps-2')).toMatchObject({ status: 'superseded', fix: null, fixClear: null, loggedAt: null, lastQuestion: null, askedAt: null, remindedAt: null, minutes: 12.5, causeAsks: 2 })
   // saving a stop that was never created does nothing
   await store.saveStop(stopRow('ps-ghost', 0))
   expect(await store.getStop('ps-ghost')).toBeNull()
