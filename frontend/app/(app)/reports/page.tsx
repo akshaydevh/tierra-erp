@@ -87,7 +87,7 @@ function Preview({ payload }: { payload: DailyReportPayload }) {
           </tr>
         </tbody>
       </table>
-      {payload.manpower.values ? null : <p className="formerror">Manpower not entered — reply *manpower …* to Tierra Bot, or enter it above.</p>}
+      {payload.manpower.values ? null : <p className="formerror">Manpower not entered — reply *manpower …* to Tierra AI, or enter it above.</p>}
 
       {payload.kind === 'full' ? (
         <div className="drsplit">

@@ -1,5 +1,5 @@
 // Live check of the stop reply check (npm run stops-eval [-- --file <labels.json>]).
-// Runs TypeSafe and the rules over labelled replies to Tierra Bot's two stop questions ("What was the reason for
+// Runs TypeSafe and the rules over labelled replies to Tierra AI's two stop questions ("What was the reason for
 // stopping?", "What was rectified?") and prints each miss and the totals. The replies below are made up in the
 // group's style; real ones stay in Reference/ (confidential), passed with --file as a JSON array of
 //   { "asked": "cause" | "fix", "reply": "...", "kind": "cause" | "fix" | "cause_and_fix" | "not_known_yet" | "question" | "other", "specific": true | false }

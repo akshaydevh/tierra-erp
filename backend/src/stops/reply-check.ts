@@ -3,7 +3,7 @@ import { withTimeout } from '../agent/approval-intent'
 import { CONFIDENCE_FLOOR } from '../agent/classifiers'
 import { plain } from './rules'
 
-// Is a reply to Tierra Bot's stop question an answer, and is it specific? (agreed with JP 2026-12-03)
+// Is a reply to Tierra AI's stop question an answer, and is it specific? (agreed with JP 2026-12-03)
 // A stop is logged only with the time stopped, a specific reason for stopping and what was specifically rectified.
 // TypeSafe answers three one-of-N questions about each reply in one call: what kind of reply it is, whether it is
 // specific or vague, and the cause's category. Without TYPESAFE_API_KEY, on a failure, or below the confidence floor,
@@ -14,7 +14,7 @@ export type ReplyKind = 'cause' | 'fix' | 'cause_and_fix' | 'not_known_yet' | 'q
 export type CauseCategory = 'power' | 'slicer' | 'gas_burner' | 'machine_fault' | 'manpower' | 'material' | 'planned' | 'other'
 
 export type ReplyInput = {
-  /** What Tierra Bot asked for. */
+  /** What Tierra AI asked for. */
   asked: Field
   /** QC's stop post, for context. */
   stopText: string
@@ -47,7 +47,7 @@ const KIND_CRITERIA: Record<ReplyKind, string> = {
   fix: 'Says what was done to fix or rectify it so production could restart (a part replaced, a machine reset, a setting changed, something cleaned, a cylinder changed).',
   cause_and_fix: 'Says both why production stopped and what was done to fix it.',
   not_known_yet: 'Says the reason or the fix is not known yet, or is still being checked or worked on ("checking", "maintenance is looking at it", "will update").',
-  question: 'Asks Tierra Bot or someone in the group a question instead of answering.',
+  question: 'Asks Tierra AI or someone in the group a question instead of answering.',
   other: 'Anything else: thanks, an acknowledgement, a greeting or unrelated chat.',
 }
 
@@ -70,8 +70,8 @@ const CATEGORY_CRITERIA: Record<CauseCategory, string> = {
 }
 
 const ANSWER_FOR: Record<Field, string> = {
-  cause: 'Tierra Bot asked why production stopped (the reason for stopping).',
-  fix: 'Tierra Bot asked what was rectified, that is what was done to fix the stop so production could restart.',
+  cause: 'Tierra AI asked why production stopped (the reason for stopping).',
+  fix: 'Tierra AI asked what was rectified, that is what was done to fix the stop so production could restart.',
 }
 
 /** The TypeSafe check; null without TYPESAFE_API_KEY. */

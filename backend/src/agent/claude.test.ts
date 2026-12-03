@@ -77,7 +77,7 @@ describe('Claude request settings by model', () => {
 describe('the conversation in Claude\'s shape', () => {
   it('moves system text up, groups tool results into one user turn and turns tool calls into tool_use blocks', () => {
     const messages: LlmMessage[] = [
-      { role: 'system', content: 'You are Tierra Bot.' },
+      { role: 'system', content: 'You are Tierra AI.' },
       { role: 'assistant', content: 'Earlier answer.' },
       { role: 'user', content: 'Free stock of MOM OS 24g?' },
       {
@@ -92,7 +92,7 @@ describe('the conversation in Claude\'s shape', () => {
       { role: 'tool', tool_call_id: 'toolu_2', content: '' },
     ]
     expect(toClaudeMessages(messages)).toEqual({
-      system: 'You are Tierra Bot.',
+      system: 'You are Tierra AI.',
       hasToolUse: true,
       messages: [
         { role: 'user', content: '(earlier conversation)' },

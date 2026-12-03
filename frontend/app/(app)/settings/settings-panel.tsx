@@ -75,7 +75,7 @@ function WhatsappSection({ me }: { me: Me }) {
       <div className="sechead">
         <div>
           <h3>WhatsApp</h3>
-          <p>One company number speaks for Tierra Bot. It reads direct chats, Message Yourself, and group messages that call it.</p>
+          <p>One company number speaks for Tierra AI. It reads direct chats, Message Yourself, and group messages that call it.</p>
         </div>
       </div>
       <article className="card p6 wacard">
@@ -87,7 +87,7 @@ function WhatsappSection({ me }: { me: Me }) {
         </div>
         <p className="wanote">
           {connection?.status === 'connected'
-            ? 'This number is Tierra Bot. The numbers under People tell it who is writing or being mentioned.'
+            ? 'This number is Tierra AI. The numbers under People tell it who is writing or being mentioned.'
             : 'Scan the QR from the phone that should speak for Tierra.'}
         </p>
         {image ? (

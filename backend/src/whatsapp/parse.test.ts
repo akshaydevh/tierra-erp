@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { TIERRA_HEADER, isBotEcho } from './brand'
+import { OLD_TIERRA_HEADER, TIERRA_HEADER, isBotEcho } from './brand'
 import { audienceFor, parseWebhook, withoutMedia, type IncomingMessage } from './parse'
 
 const BOT = '919800000001'
@@ -238,6 +238,9 @@ describe('isBotEcho', () => {
   it('spots the bot header', () => {
     expect(isBotEcho(`${TIERRA_HEADER}\n\nDone.`)).toBe(true)
     expect(isBotEcho(`  ${TIERRA_HEADER} hi`)).toBe(true)
+    expect(TIERRA_HEADER).toBe('> 🧞‍♂️ Tierra AI:')
+    // messages sent before the rename are still the bot's own
+    expect(isBotEcho(`${OLD_TIERRA_HEADER}\n\nDone.`)).toBe(true)
     expect(isBotEcho('Tierra Bot, status?')).toBe(false)
     expect(isBotEcho(null)).toBe(false)
   })
@@ -254,14 +257,14 @@ describe('audienceFor', () => {
   })
 
   it('drops the bot echo even in the self chat', () => {
-    const echo = text({ remoteJid: BOT_JID, fromMe: true }, `${TIERRA_HEADER}\n\nTierra Bot is here.`)
+    const echo = text({ remoteJid: BOT_JID, fromMe: true }, `${TIERRA_HEADER}\n\nTierra AI is here.`)
     expect(audienceFor(echo, BOT)).toBe('ignore')
   })
 
   it('drops a fromMe group echo that names the bot', () => {
     const echo = text(
       { remoteJid: GROUP, fromMe: true, participant: '111@lid', participantAlt: BOT_JID },
-      `${TIERRA_HEADER}\n\nTierra Bot has logged the PO.`,
+      `${TIERRA_HEADER}\n\nTierra AI has logged the PO.`,
     )
     expect(audienceFor(echo, BOT)).toBe('ignore')
   })
@@ -337,10 +340,10 @@ describe('audienceFor', () => {
 
   it('answers Tierra called by name, not a sentence about the company', () => {
     const say = (body: string) => audienceFor(text({ remoteJid: GROUP, fromMe: false, participant: JOSHY_LID }, body), BOT)
-    for (const call of ['hey tierra', 'Hi Tierra, any update?', 'Tierra?', 'tierra, what is pending', 'Tierra show stock', 'what is pending, Tierra?', '@Tierra status', 'TierraBot status']) {
+    for (const call of ['hey tierra', 'Hi Tierra, any update?', 'Tierra?', 'tierra, what is pending', 'Tierra show stock', 'what is pending, Tierra?', '@Tierra status', 'TierraBot status', 'Tierra AI, peeling status', 'any update tierra ai']) {
       expect(say(call), call).toBe('group')
     }
-    for (const chatter of ['Tierra Foods dispatched it', 'tierra is late again', 'send the PO to Tierra', 'lunch?']) {
+    for (const chatter of ['Tierra Foods dispatched it', 'tierra is late again', 'send the PO to Tierra', 'lunch?', 'Tierra aims to dispatch today']) {
       expect(say(chatter), chatter).toBe('ignore')
     }
   })

@@ -18,7 +18,7 @@ import type { ProductionStop, ProductionStopStore } from './store'
 // - A stop is logged only with three things: the time stopped (stop post to restart post), a specific reason for
 //   stopping and what was specifically rectified. Each reason and fix is checked (reply-check.ts: TypeSafe, or the
 //   rules without it): "issue", "done" or "rectified" is vague and is asked about again.
-// - On the restart Tierra Bot replies in the same group, tagging whoever posted the stop and the restart, with the
+// - On the restart Tierra AI replies in the same group, tagging whoever posted the stop and the restart, with the
 //   time stopped and the first thing missing: the reason, then what was rectified. Answers are replies to its
 //   messages; each is checked, and a vague one gets a pointed question. A question with no answer is asked again
 //   30 min later; each is asked at most 3 times. Once all three are in it posts "✅ Stop logged" with them.
@@ -47,7 +47,7 @@ export const FOLLOW_UP_MS = 15 * 60_000
 export const STALE_MS = 12 * 60 * 60_000
 /** A question about a restarted stop with no answer is asked again this long after. */
 export const NUDGE_AFTER_MS = 30 * 60_000
-/** Tierra Bot asks about the reason, and about the fix, at most this many times each. */
+/** Tierra AI asks about the reason, and about the fix, at most this many times each. */
 export const MAX_ASKS = 3
 
 const MAX_ANSWER = 500
@@ -95,7 +95,7 @@ export function duration(minutes: number): string {
 
 /**
  * Called for every webhook message before the audience check. Notes production stop, restart and cause posts in a
- * group with the production_stops process. True when the message answers one of Tierra Bot's stop questions: it is
+ * group with the production_stops process. True when the message answers one of Tierra AI's stop questions: it is
  * recorded here and must not go on to the agent. Never throws into the webhook.
  */
 export async function noteProductionStop(deps: AgentDeps, message: IncomingMessage): Promise<boolean> {
@@ -277,13 +277,13 @@ async function setCause(
 ): Promise<void> {
   if (!cause) return
   await stops.saveStop({ ...stop, cause, causeSource: source, causeMessageId: messageId, causeByJid: byJid, causeClear: null, causeCategory: null })
-  // Tierra Bot already asked why it stopped: check the reason and ask what is still missing
+  // Tierra AI already asked why it stopped: check the reason and ask what is still missing
   if (stop.lastQuestion === 'cause') await queueAnswered(deps, stop.id, messageId)
 }
 
 /**
- * A reply to one of Tierra Bot's stop messages. It is checked in a job (TypeSafe can take seconds); true when the
- * webhook should stop here, false for a question to Tierra Bot in a group where the agent answers.
+ * A reply to one of Tierra AI's stop messages. It is checked in a job (TypeSafe can take seconds); true when the
+ * webhook should stop here, false for a question to Tierra AI in a group where the agent answers.
  */
 async function noteAnswer(
   deps: AgentDeps,
@@ -337,7 +337,7 @@ export function isComplete(stop: ProductionStop): boolean {
 }
 
 /**
- * What Tierra Bot asks next: the reason (also while production is still stopped), then what was rectified (after
+ * What Tierra AI asks next: the reason (also while production is still stopped), then what was rectified (after
  * the restart). Null when nothing is missing, or it has asked enough times. Unchecked answers count as given.
  */
 export function nextField(stop: ProductionStop): Field | null {
@@ -386,7 +386,7 @@ async function react(deps: AgentDeps, stop: ProductionStop, messageId: string, e
   await deps.evolution.sendReaction(stop.groupJid, messageId, false, emoji).catch(() => undefined)
 }
 
-/** A reply to Tierra Bot: checked, recorded where it gives something missing, then the next question or the log. */
+/** A reply to Tierra AI: checked, recorded where it gives something missing, then the next question or the log. */
 async function recordAnswer(deps: AgentDeps, stopId: string, messageId: string, answer: Answer): Promise<void> {
   const stops = deps.productionStops
   const found = await stops?.store.getStop(stopId)
@@ -430,7 +430,7 @@ async function recordAnswer(deps: AgentDeps, stopId: string, messageId: string, 
   })
 }
 
-/** A reason posted some other way after Tierra Bot asked for it (a follow-up post, a reply to QC's stop post). */
+/** A reason posted some other way after Tierra AI asked for it (a follow-up post, a reply to QC's stop post). */
 async function recheck(deps: AgentDeps, stopId: string): Promise<void> {
   const found = await deps.productionStops?.store.getStop(stopId)
   if (!found || found.loggedAt) return

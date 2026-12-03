@@ -144,7 +144,7 @@ export function InputsForm({ date, inputs, canEdit }: { date: string; inputs: Da
             Save inputs
           </button>
           <span className="stamp">
-            {inputs?.enteredAt ? `Last saved by ${inputs.enteredByName ?? 'someone'}` : 'Or send *manpower 7 6 6 7 19 25 2 13* / *banana 11t* to Tierra Bot.'}
+            {inputs?.enteredAt ? `Last saved by ${inputs.enteredByName ?? 'someone'}` : 'Or send *manpower 7 6 6 7 19 25 2 13* / *banana 11t* to Tierra AI.'}
           </span>
         </div>
       ) : (

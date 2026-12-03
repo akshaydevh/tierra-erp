@@ -8,27 +8,27 @@ export const GROUP_PROCESSES = [
   {
     id: 'peeling_brief',
     label: 'Peeling brief',
-    description: 'While peeling is on, Tierra Bot posts the day so far each time the figures change: infeed, peel waste, stem, unmatured, and the infeed peeled by male and female peelers (kg). When someone here says peeling is completed, and 15 minutes after the weighing PC is switched off, it posts the day\'s peeling report. Anyone in the group can ask for peeling figures by naming Tierra Bot.',
+    description: 'While peeling is on, Tierra AI posts the day so far each time the figures change: infeed, peel waste, stem, unmatured, and the infeed peeled by male and female peelers (kg). When someone here says peeling is completed, and 15 minutes after the weighing PC is switched off, it posts the day\'s peeling report. Anyone in the group can ask for peeling figures by naming Tierra AI.',
   },
   {
     id: 'agent',
     label: 'Agent enabled',
-    description: 'Tierra Bot answers here when someone calls it (names it, @mentions it or replies to it). A member with a Tierra account gets the same answers as in a direct chat, limited to their role, and everyone in the group sees the reply. Members without an account get no business data. No effect in a group linked to a customer.',
+    description: 'Tierra AI answers here when someone calls it (names it, @mentions it or replies to it). A member with a Tierra account gets the same answers as in a direct chat, limited to their role, and everyone in the group sees the reply. Members without an account get no business data. No effect in a group linked to a customer.',
   },
   {
     id: 'thickness_watch',
     label: 'Thickness readings (QC)',
-    description: 'Tierra Bot saves the day\'s "Thickness for …" targets posted here and reads every RM / FG caliper album: the value in each photo, the average and the SD. It posts nothing in this group.',
+    description: 'Tierra AI saves the day\'s "Thickness for …" targets posted here and reads every RM / FG caliper album: the value in each photo, the average and the SD. It posts nothing in this group.',
   },
   {
     id: 'production_stops',
     label: 'Production stops',
-    description: 'Tierra Bot logs each "Production stopped" and "Restarted" posted here, and makes sure each stop has the time stopped, a specific reason and what was rectified. On the restart it replies here with how long production was stopped, tagging whoever posted the stop and the restart, and asks for whatever is missing; answers are replies to its message. Vague answers ("issue", "done") get a pointed question, an unanswered one is asked again after 30 min, at most 3 times each. When all three are in it posts "Stop logged". A stop with no restart after 60 min gets one question. Packing machine (P1–P3) stops are not counted.',
+    description: 'Tierra AI logs each "Production stopped" and "Restarted" posted here, and makes sure each stop has the time stopped, a specific reason and what was rectified. On the restart it replies here with how long production was stopped, tagging whoever posted the stop and the restart, and asks for whatever is missing; answers are replies to its message. Vague answers ("issue", "done") get a pointed question, an unanswered one is asked again after 30 min, at most 3 times each. When all three are in it posts "Stop logged". A stop with no restart after 60 min gets one question. Packing machine (P1–P3) stops are not counted.',
   },
   {
     id: 'production_hourly',
     label: 'Hourly production reports',
-    description: 'Tierra Bot reads the hourly "Production report" posted here and sends each hour\'s output to the hourly output group. From "Production started" (here or in the production stops group) until a report closes the run ("to 11:45 pm"), a report is due every hour: 65 min with no report, Tierra Bot asks here, tagging who posted the last one (again every 65 min, 3 times at most); at 75 min it tags the admin and the manager here.',
+    description: 'Tierra AI reads the hourly "Production report" posted here and sends each hour\'s output to the hourly output group. From "Production started" (here or in the production stops group) until a report closes the run ("to 11:45 pm"), a report is due every hour: 65 min with no report, Tierra AI asks here, tagging who posted the last one (again every 65 min, 3 times at most); at 75 min it tags the admin and the manager here.',
   },
   {
     id: 'production_hourly_report',

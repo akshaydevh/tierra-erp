@@ -28,7 +28,7 @@ export function useTools(...calls: LlmToolCall[]): ChatResponse {
 export class FakeModel {
   requests: SeenRequest[] = []
   private steps: Step[] = []
-  fallback: Step = say('Tierra Bot here.')
+  fallback: Step = say('Tierra AI here.')
   error: Error | null = null
 
   script(...steps: Step[]): this {

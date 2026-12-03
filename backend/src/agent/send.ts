@@ -1,9 +1,9 @@
 import type { Store } from '../db/store'
 import type { EvolutionClient } from '../whatsapp/evolution'
-import { TIERRA_HEADER, isBotEcho } from '../whatsapp/brand'
+import { TIERRA_HEADER, hasTierraHeader, isBotEcho } from '../whatsapp/brand'
 import { phoneDigits } from '../whatsapp/qr'
 
-export { TIERRA_HEADER }
+export { TIERRA_HEADER, hasTierraHeader }
 
 export function isTierraReply(text: string): boolean {
   return isBotEcho(text)
@@ -11,9 +11,9 @@ export function isTierraReply(text: string): boolean {
 
 export function tierraReplyText(text: string): string {
   return text
-    .replace(/^> 🧞‍♂️ Tierra Bot:\s*/u, '')
-    .replace(/^🧞‍♂️ Tierra Bot:\s*/u, '')
-    .replace(/^Tierra Bot:\s*/i, '')
+    .replace(/^> 🧞‍♂️ Tierra (?:AI|Bot):\s*/u, '')
+    .replace(/^🧞‍♂️ Tierra (?:AI|Bot):\s*/u, '')
+    .replace(/^Tierra (?:AI|Bot):\s*/i, '')
     .trim()
 }
 

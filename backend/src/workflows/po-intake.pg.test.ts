@@ -129,7 +129,7 @@ describe.skipIf(!pg)('PO intake on the synthetic SAP fixture', () => {
     expect(accepted.body).toEqual({ ok: true })
 
     const toGroup = sent.filter((row) => row.number === GROUP)
-    expect(toGroup.map((row) => row.text)).toEqual(["> 🧞‍♂️ Tierra Bot:\n\nReceived PO 4400012345. We'll confirm shortly."])
+    expect(toGroup.map((row) => row.text)).toEqual(["> 🧞‍♂️ Tierra AI:\n\nReceived PO 4400012345. We'll confirm shortly."])
     const toAlex = sent.filter((row) => row.number === ALEX_PHONE)
     expect(toAlex).toHaveLength(1)
     const summary = toAlex[0]!.text
@@ -177,7 +177,7 @@ describe.skipIf(!pg)('PO intake on the synthetic SAP fixture', () => {
     // *proceed* checks the PO again: stock may have moved while it waited
     const checksAfter = await conn.sql`select count(*)::int as n from inventory_checks where customer_po_id = ${po!.id}`
     expect(checksAfter[0]!.n).toBe(checksBefore[0]!.n + 1)
-    expect(sent.at(-1)?.text).toBe('> 🧞‍♂️ Tierra Bot:\n\nGoing ahead with PO 4400012345. Raising the sales order now; the approval request follows with the SO PDF.')
+    expect(sent.at(-1)?.text).toBe('> 🧞‍♂️ Tierra AI:\n\nGoing ahead with PO 4400012345. Raising the sales order now; the approval request follows with the SO PDF.')
     expect((await conn.store.getCustomerPo(po!.id))?.status).toBe('checked')
     expect(llm.calls).toBe(0)
   })
@@ -231,7 +231,7 @@ describe.skipIf(!pg)('PO intake on the synthetic SAP fixture', () => {
     if (message.type !== 'message') throw new Error('expected a message')
     await handleIncoming(deps, message.message, 'group')
     expect(sent.filter((row) => row.number === UNMAPPED).map((row) => row.text)).toEqual([
-      "> 🧞‍♂️ Tierra Bot:\n\nReceived PO 7700055555. We'll confirm shortly.",
+      "> 🧞‍♂️ Tierra AI:\n\nReceived PO 7700055555. We'll confirm shortly.",
     ])
     const [po] = await conn.store.findCustomerPosByNumber('7700055555')
     expect(po).toMatchObject({ status: 'needs_review', cardCode: null, partyGroupId: partyId })
@@ -271,7 +271,7 @@ describe.skipIf(!pg)('PO intake on the synthetic SAP fixture', () => {
     const accepted = await acceptWebhook({ ...deps, webhookSecret: 's' }, JSON.stringify(pdfIn(OTHER, 'o-po-1')), 's')
     expect(accepted.body).toEqual({ ok: true })
     // the group hears the neutral line only
-    expect(sent.filter((row) => row.number === OTHER).map((row) => row.text)).toEqual(["> 🧞‍♂️ Tierra Bot:\n\nReceived PO 4400066666. We'll confirm shortly."])
+    expect(sent.filter((row) => row.number === OTHER).map((row) => row.text)).toEqual(["> 🧞‍♂️ Tierra AI:\n\nReceived PO 4400066666. We'll confirm shortly."])
     const [po] = await conn.store.findCustomerPosByNumber('4400066666')
     expect(po).toMatchObject({ status: 'needs_review', cardCode: null })
     expect(po!.partyName).toBe('Alpha Snacks')

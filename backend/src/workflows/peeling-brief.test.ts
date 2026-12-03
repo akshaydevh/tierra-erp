@@ -149,7 +149,7 @@ describe('peeling questions in groups', () => {
     const bot = '919800000099'
     expect(audienceFor(groupMessage('peeling status?'), bot)).toBe('ignore')
     expect(audienceFor(groupMessage('infeed today'), bot)).toBe('ignore')
-    for (const text of ['Tierra Bot, peeling status?', 'hey Tierra infeed today', 'Tierra, stem yesterday?', '@919800000099 peeling status']) {
+    for (const text of ['Tierra Bot, peeling status?', 'Tierra AI, infeed today?', 'hey Tierra infeed today', 'Tierra, stem yesterday?', '@919800000099 peeling status']) {
       expect(audienceFor(groupMessage(text), bot)).toBe('group')
       expect(isPeelingQuestion(text)).toBe(true)
     }

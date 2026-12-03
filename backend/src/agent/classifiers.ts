@@ -27,7 +27,7 @@ const TIMEOUT_MS = 10_000
 const PDF_TEXT_CHARS = 4000
 
 const CALL_CRITERIA = {
-  call: 'The message speaks to Tierra Bot, the WhatsApp assistant, by the name Tierra: asks it something, greets it, or tells it to do something.',
+  call: 'The message speaks to Tierra AI, the WhatsApp assistant, by the name Tierra (or Tierra AI, Tierra Bot): asks it something, greets it, or tells it to do something.',
   chatter: 'The message talks about Tierra the company or its team, or speaks to the people in the group, not to the assistant.',
 } as const
 
@@ -57,7 +57,7 @@ export function createCallClassifier(env: { typesafeApiKey: string }): CallClass
         state: { whatsappGroup: group ?? 'a customer group', message: text },
         questions: {
           intent: choice(
-            'Tierra Food India has a WhatsApp assistant called Tierra Bot that people also call "Tierra". This message was written in a WhatsApp group and contains the word Tierra. Is it speaking to the assistant? Choose chatter when unsure.',
+            'Tierra Food India has a WhatsApp assistant called Tierra AI (formerly Tierra Bot) that people also call "Tierra". This message was written in a WhatsApp group and contains the word Tierra. Is it speaking to the assistant? Choose chatter when unsure.',
             CALL_CRITERIA,
           ),
         },

@@ -179,7 +179,7 @@ async function TierraTab({ tab, meta }: { tab: 'requests' | 'adjustments'; meta:
           columns={adjustmentColumns}
           rows={data.rows}
           rowKey={(row) => row.id}
-          empty={<p>No unposted receipts. Record one above, or tell Tierra Bot “received 20 kg &lt;item code&gt;”.</p>}
+          empty={<p>No unposted receipts. Record one above, or tell Tierra AI “received 20 kg &lt;item code&gt;”.</p>}
         />
       </section>
     </>

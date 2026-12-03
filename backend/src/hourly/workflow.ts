@@ -14,13 +14,13 @@ import { isProductionStart, lineKey, lineLabel, readHourlyReport, type HourlyRep
 import type { HourlyReportRow, HourlyRun, ProductionHourlyStore } from './store'
 
 // Hourly production output (agreed with JP 2026-12-03; Settings → WhatsApp groups):
-// - "Hourly production reports" on the Tierra - Production group: Tierra Bot reads QC's cumulative "Production report
+// - "Hourly production reports" on the Tierra - Production group: Tierra AI reads QC's cumulative "Production report
 //   from 9:45am to till now" posts. A run starts at QC's "Production started" (posted in the QC group, which has
 //   production stops on, or in the production group) or at its first report, and ends at a report whose header closes
 //   it ("to 11:45 pm").
 // - Each report's output since the run's previous report (kg, pouches per pack, bulk bags) goes to every group with
 //   "Hourly output report" — the dedicated group.
-// - While a run is open the clock runs from its latest report (or the start): 65 min with no report, Tierra Bot asks
+// - While a run is open the clock runs from its latest report (or the start): 65 min with no report, Tierra AI asks
 //   in the production group, tagging who posted the last report; it asks again every 65 min, 3 times at most. At
 //   75 min it tags the admin and the manager there (a DM for anyone not in the group), once per missing report.
 
@@ -29,7 +29,7 @@ export const JOB_HOURLY_REPORT = 'production_hourly.report'
 export const JOB_HOURLY_ASK = 'production_hourly.ask'
 export const JOB_HOURLY_ESCALATE = 'production_hourly.escalate'
 
-/** No report this long after the last one (or the start): Tierra Bot asks for it, and again every as long. */
+/** No report this long after the last one (or the start): Tierra AI asks for it, and again every as long. */
 export const ASK_AFTER_MS = 65 * 60_000
 /** No report this long after the last one: the admin and the manager are told. */
 export const ESCALATE_AFTER_MS = 75 * 60_000

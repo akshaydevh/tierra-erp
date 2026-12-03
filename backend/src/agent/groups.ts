@@ -21,7 +21,7 @@ export async function raiseMapGroupTask(
   jid: string,
   speaker: Person | null,
   accounts: AccountLink[],
-  why = 'Tierra Bot was asked something in this group, but it is not linked to a customer.',
+  why = 'Tierra AI was asked something in this group, but it is not linked to a customer.',
 ): Promise<WaGroup> {
   const group = await knownGroup(deps, jid)
   const raisedBy = speaker?.userId ?? holderForRole(accounts, 'admin')?.id

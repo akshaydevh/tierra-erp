@@ -4,7 +4,7 @@ import { useRouter } from 'next/navigation'
 import { useCallback, useEffect, useState } from 'react'
 import { JOB_ACCESS_ROLES, ROLES, roleLabel, type AccountLink, type JobAccessRole, type JobRole, type Me, type Role } from '@/lib/types'
 
-// Settings → People: everyone who signs in to Tierra or messages Tierra Bot, their role (built in or an added job
+// Settings → People: everyone who signs in to Tierra or messages Tierra AI, their role (built in or an added job
 // role) and WhatsApp number; adding a person; and the roles themselves. (It was split with a Masters page until
 // 2026-12-01.)
 
@@ -289,7 +289,7 @@ export function PeoplePanel({ me }: { me: Me }) {
           <div>
             <h3>People</h3>
             <p>
-              Everyone who signs in to Tierra or messages Tierra Bot. Link each person&apos;s WhatsApp number (with country
+              Everyone who signs in to Tierra or messages Tierra AI. Link each person&apos;s WhatsApp number (with country
               code, e.g. 91 98470 12345) so the bot knows who is writing. There is one admin.
             </p>
           </div>

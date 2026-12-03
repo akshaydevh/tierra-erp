@@ -34,7 +34,7 @@ import { freshPin } from './pins'
 import { systemPrompt, userTurn } from './prompt'
 import { describeRefs, istToday, resolveRefs } from './refs'
 import { buildAudience, cardsFor, type Audience } from './scope'
-import { TIERRA_HEADER, ensureTierraPrefix, sendDocument, tierraReplyText } from './send'
+import { ensureTierraPrefix, hasTierraHeader, sendDocument, tierraReplyText } from './send'
 import { forChannel, toolsFor, type Effect, type ToolContext } from './tools'
 
 /**
@@ -54,7 +54,7 @@ export type DeskContext = {
 }
 
 const READ_EMOJI = '👀'
-const HERE = 'Tierra Bot is here.'
+const HERE = 'Tierra AI is here.'
 export const UNMAPPED_GROUP = "This group isn't set up with Tierra yet — the office will link it."
 const HISTORY_TURNS = 8
 
@@ -110,16 +110,16 @@ export async function recentTurns(deps: AgentDeps, message: IncomingMessage, tex
   const jids = [...new Set([message.remoteJid, message.aliasJid, replyChatJid(message)].filter((jid): jid is string => Boolean(jid)))]
   const rows = await deps.store.listRecentMessages(jids, HISTORY_TURNS * 3)
   const at = rows.findIndex((row) => row.id === message.id)
-  let before = at >= 0 ? rows.filter((row, index) => index < at || (index > at && Boolean(row.body?.startsWith(TIERRA_HEADER)))) : rows
+  let before = at >= 0 ? rows.filter((row, index) => index < at || (index > at && hasTierraHeader(row.body))) : rows
   if (at < 0) {
     // not registered (yet): drop a trailing copy of it, as before
     const last = before.at(-1)
-    if (last && !last.body?.startsWith(TIERRA_HEADER) && (last.body ?? '').trim() === text) before = before.slice(0, -1)
+    if (last && !hasTierraHeader(last.body) && (last.body ?? '').trim() === text) before = before.slice(0, -1)
   }
   return before.slice(-HISTORY_TURNS).flatMap((row): LlmMessage[] => {
     const body = row.body?.trim()
     if (!body) return []
-    if (body.startsWith(TIERRA_HEADER)) return [{ role: 'assistant', content: withoutCharts(tierraReplyText(body)).slice(0, 1500) }]
+    if (hasTierraHeader(body)) return [{ role: 'assistant', content: withoutCharts(tierraReplyText(body)).slice(0, 1500) }]
     return [{ role: 'user', content: body.slice(0, 1500) }]
   })
 }

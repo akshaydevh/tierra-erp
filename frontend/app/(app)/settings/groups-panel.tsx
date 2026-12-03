@@ -314,7 +314,7 @@ export function GroupsPanel({ me, view }: { me: Me; view: 'groups' | 'customers'
           <div>
             <h3>WhatsApp groups</h3>
             <p>
-              Choose what Tierra Bot does in each group it is in. Link a customer&apos;s group to that customer; internal groups
+              Choose what Tierra AI does in each group it is in. Link a customer&apos;s group to that customer; internal groups
               stay unlinked and can switch on bot features.
             </p>
           </div>
@@ -329,7 +329,7 @@ export function GroupsPanel({ me, view }: { me: Me; view: 'groups' | 'customers'
                   <div>
                     <dt>Customer</dt>
                     <dd>
-                      In a group linked to a customer, Tierra Bot reads purchase-order PDFs without being called and answers questions
+                      In a group linked to a customer, Tierra AI reads purchase-order PDFs without being called and answers questions
                       about that customer only. Send SO also posts that customer&apos;s approved sales orders there.
                     </dd>
                   </div>
@@ -406,7 +406,7 @@ export function GroupsPanel({ me, view }: { me: Me; view: 'groups' | 'customers'
                   {loaded && groups.length === 0 && !gatewayError ? (
                     <tr>
                       <td colSpan={4} className="stamp">
-                        Tierra Bot is not in any WhatsApp group yet.
+                        Tierra AI is not in any WhatsApp group yet.
                       </td>
                     </tr>
                   ) : null}
@@ -429,7 +429,7 @@ export function GroupsPanel({ me, view }: { me: Me; view: 'groups' | 'customers'
                             {group.size !== null
                               ? `${group.size} members`
                               : group.inGroup === false
-                                ? 'Tierra Bot is no longer in this group'
+                                ? 'Tierra AI is no longer in this group'
                                 : 'Known from earlier messages'}
                           </div>
                           {rowErrors[group.id] ? <p className="formerror">{rowErrors[group.id]}</p> : null}

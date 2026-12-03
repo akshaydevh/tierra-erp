@@ -445,7 +445,7 @@ describe('making sure each stop has its time, a specific reason and what was rec
     expect(last(ctx).text).toContain('Reason: slicer blade damage.\nWhat was rectified?')
   })
 
-  it('a question to Tierra Bot goes to the agent where it answers in the group; elsewhere the question is asked again', async () => {
+  it('a question to Tierra AI goes to the agent where it answers in the group; elsewhere the question is asked again', async () => {
     const withAgent = await setup({ processes: ['agent', 'production_stops'] })
     await say(withAgent, 'Production stopped', T0)
     await say(withAgent, 'Restarted', minutes(5))

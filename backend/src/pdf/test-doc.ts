@@ -29,7 +29,7 @@ export function renderTestPdf(now: Date): Promise<Buffer> {
   return renderPdf({
     pageSize: 'A4',
     pageMargins: [40, 40, 40, 40],
-    info: { title: 'Test document', author: 'Tierra Bot' },
+    info: { title: 'Test document', author: 'Tierra AI' },
     content: [
       letterhead(),
       { text: 'Test document', bold: true, fontSize: 16, margin: [0, 0, 0, 8] },

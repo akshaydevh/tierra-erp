@@ -42,7 +42,7 @@ describe('chat history for a turn', () => {
     const deps = { store, now: () => now } as unknown as AgentDeps
     const add = (id: string, body: string, fromMe = false) => store.claimMessage({ evolutionMessageId: id, remoteJid: LID, fromMe, hasPdf: false, body })
     await add('m1', 'how much ZFGA100 is free?')
-    await add('r1', '> 🧞‍♂️ Tierra Bot:\n\n300 free.', true)
+    await add('r1', '> 🧞‍♂️ Tierra AI:\n\n300 free.', true)
     await add('m2', 'and the cartons?')
     await add('m3', 'cancel PO 4400012345')
     expect(await recentTurns(deps, message(), 'and the cartons?')).toEqual([
@@ -50,7 +50,7 @@ describe('chat history for a turn', () => {
       { role: 'assistant', content: '300 free.' },
     ])
     // the bot's reply to an earlier turn, sent after this message arrived, is still part of the conversation
-    await add('r2', '> 🧞‍♂️ Tierra Bot:\n\nNoted.', true)
+    await add('r2', '> 🧞‍♂️ Tierra AI:\n\nNoted.', true)
     expect((await recentTurns(deps, message(), 'and the cartons?')).map((turn) => turn.content)).toEqual(['how much ZFGA100 is free?', '300 free.', 'Noted.'])
   })
 })

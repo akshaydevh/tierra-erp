@@ -407,7 +407,7 @@ describe('whatsapp purchase orders', () => {
     ])
     expect(ctx.store.tasks[0]?.description).toContain('SAP data is not imported yet')
     const toAnju = ctx.evolution.sent.filter((row) => row.number === '919812345678').map((row) => row.text)
-    expect(toAnju).toContain(`> 🧞‍♂️ Tierra Bot:\n\n${NOT_IMPORTED_SUMMARY}`)
+    expect(toAnju).toContain(`> 🧞‍♂️ Tierra AI:\n\n${NOT_IMPORTED_SUMMARY}`)
     expect(toAnju.some((text) => text.includes('*Review PO TPO-4401*'))).toBe(true)
     // The admin (no phone linked here) gets the summary in the desk thread.
     expect((await ctx.store.listThread('desk:usr_alex')).at(-1)?.body).toContain(NOT_IMPORTED_SUMMARY)
@@ -447,7 +447,7 @@ describe('whatsapp purchase orders', () => {
     const yes = await post(textMessage('m-yes', '919900000000@s.whatsapp.net', 'YES'))
     expect(yes.status).toBe(200)
     expect(ctx.llm.calls).toBe(1)
-    expect(ctx.evolution.sent.at(-1)?.text).toBe('> 🧞‍♂️ Tierra Bot:\n\nTierra Bot here.')
+    expect(ctx.evolution.sent.at(-1)?.text).toBe('> 🧞‍♂️ Tierra AI:\n\nTierra AI here.')
   })
 
   it('stays silent to a direct message from an unknown number and ignores a group PDF', async () => {
@@ -477,7 +477,7 @@ describe('whatsapp purchase orders', () => {
     const response = await post(pdfBody('m-not-po'))
     expect(response.status).toBe(200)
     expect(ctx.evolution.sent.map((row) => row.text)).toEqual([
-      '> 🧞‍♂️ Tierra Bot:\n\nReceived po.pdf. The Tierra team will confirm shortly.',
+      '> 🧞‍♂️ Tierra AI:\n\nReceived po.pdf. The Tierra team will confirm shortly.',
     ])
     expect(ctx.store.documents).toHaveLength(1)
     expect(ctx.store.tasks).toHaveLength(0)
@@ -488,7 +488,7 @@ describe('whatsapp purchase orders', () => {
     const response = await post(pdfBody('m-download-fail'))
     expect(response.status).toBe(200)
     expect(ctx.evolution.sent[0]?.text).toBe(
-      '> 🧞‍♂️ Tierra Bot:\n\nThe PDF could not be downloaded. Send it again. From Anju.',
+      '> 🧞‍♂️ Tierra AI:\n\nThe PDF could not be downloaded. Send it again. From Anju.',
     )
     expect(ctx.pdfChecks()).toBe(0)
     expect(ctx.store.messages.some((row) => row.evolutionMessageId === 'm-download-fail')).toBe(true)
@@ -637,7 +637,7 @@ describe('tierra bot', () => {
     await post(textMessage('cust-1', '919800000000@s.whatsapp.net', 'what is your stock'))
     expect(ctx.llm.system()).toContain('Anju, a Tierra team member (office)')
     expect(ctx.llm.last()?.toolNames).toEqual(expect.arrayContaining(['free_stock', 'find_sales_orders', 'create_task']))
-    expect(ctx.evolution.sent[0]?.text).toContain('Tierra Bot here.')
+    expect(ctx.evolution.sent[0]?.text).toContain('Tierra AI here.')
   })
 
   it('never answers a direct message from an unknown number', async () => {
@@ -656,7 +656,7 @@ describe('tierra bot', () => {
     expect(ctx.llm.calls).toBe(0)
   })
 
-  it('answers a mapped group message that names Tierra Bot, in party scope, with the quoted text', async () => {
+  it('answers a mapped group message that names Tierra (by its old name Tierra Bot), in party scope, with the quoted text', async () => {
     await ctx.mapGroup(GROUP)
     const response = await post({
       event: 'messages.upsert',
@@ -700,8 +700,8 @@ describe('tierra bot', () => {
     expect(ctx.llm.calls).toBe(0)
     const replies = ctx.evolution.sent.filter((row) => row.number === GROUP)
     expect(replies.map((row) => row.text)).toEqual([
-      `> 🧞‍♂️ Tierra Bot:\n\n${UNMAPPED_GROUP}`,
-      `> 🧞‍♂️ Tierra Bot:\n\n${UNMAPPED_GROUP}`,
+      `> 🧞‍♂️ Tierra AI:\n\n${UNMAPPED_GROUP}`,
+      `> 🧞‍♂️ Tierra AI:\n\n${UNMAPPED_GROUP}`,
     ])
     expect(ctx.store.tasks).toEqual([
       expect.objectContaining({
@@ -849,7 +849,7 @@ describe('tierra bot', () => {
     expect(asked).toEqual(['can Tierra share the dispatch status', 'the Tierra truck reached', 'Tierra truck reached?', 'tierra truck again'])
   })
 
-  it('ignores a group message that does not mention Tierra Bot', async () => {
+  it('ignores a group message that does not mention Tierra AI', async () => {
     await ctx.mapGroup(GROUP)
     await post(textMessage('g-plain', GROUP, 'how much stock is left'))
     expect(ctx.evolution.sent).toHaveLength(0)
@@ -881,7 +881,7 @@ describe('tierra bot', () => {
     expect(ctx.llm.calls).toBe(0)
     // The group hears only the receipt; the admin gets the details in a DM; an unmapped group raises "map group".
     expect(ctx.evolution.sent.filter((row) => row.number === GROUP).map((row) => row.text)).toEqual([
-      "> 🧞‍♂️ Tierra Bot:\n\nReceived PO TPO-4401. We'll confirm shortly.",
+      "> 🧞‍♂️ Tierra AI:\n\nReceived PO TPO-4401. We'll confirm shortly.",
     ])
     expect(ctx.evolution.sent.find((row) => row.number === '919900000000')?.text).toContain(NOT_IMPORTED_SUMMARY)
     const po = ctx.store.customerPos[0]!
@@ -1008,7 +1008,7 @@ describe('tierra bot', () => {
       },
     })
     expect(ctx.llm.calls).toBe(0)
-    expect(ctx.evolution.sent[0]?.text).toBe('> 🧞‍♂️ Tierra Bot:\n\nTierra Bot is here.')
+    expect(ctx.evolution.sent[0]?.text).toBe('> 🧞‍♂️ Tierra AI:\n\nTierra AI is here.')
   })
 
   it('ignores a reaction to a message the bot never registered', async () => {
@@ -1023,7 +1023,7 @@ describe('tierra bot', () => {
   it('says it cannot answer when the model is not configured', async () => {
     ctx.llm.error = new LlmUnavailableError()
     await post(textMessage('no-llm', SELF, 'hello', true))
-    expect(ctx.evolution.sent[0]?.text).toBe(`> 🧞‍♂️ Tierra Bot:\n\n${NOT_CONFIGURED}`)
+    expect(ctx.evolution.sent[0]?.text).toBe(`> 🧞‍♂️ Tierra AI:\n\n${NOT_CONFIGURED}`)
   })
 })
 
@@ -1106,7 +1106,7 @@ describe('tierra agent desk', () => {
     const cookie = await login(ctx.app, 'alex.thomas@tierra.test')
     expect((await postAgent(cookie, { text: 'What are my tasks?' })).status).toBe(202)
     // an approval request (or a PO summary) lands in the thread before the answer
-    await postToDesk(ctx.store, 'desk:usr_alex', '> 🧞‍♂️ Tierra Bot:\n\nApprove sales order *TSO/26-27/0009*')
+    await postToDesk(ctx.store, 'desk:usr_alex', '> 🧞‍♂️ Tierra AI:\n\nApprove sales order *TSO/26-27/0009*')
     expect((await thread(cookie)).pending).toBe(true)
     const job = (await ctx.store.enqueueJob(queued[0]!))!
     await runJob(ctx.deps, job)
@@ -1318,7 +1318,7 @@ describe('task notices on WhatsApp', () => {
     expect(ctx.evolution.sent[0]?.number).toBe(JOSHY_PHONE)
     expect(ctx.evolution.sent[0]?.text).toBe(
       [
-        '> 🧞‍♂️ Tierra Bot:',
+        '> 🧞‍♂️ Tierra AI:',
         '',
         'New task from Alex Thomas · due 17:00',
         '*Check CTN-TEST cartons*',
@@ -1509,10 +1509,10 @@ describe('task notices on WhatsApp', () => {
       }),
     ])
     const notice = ctx.evolution.sent.find((row) => row.number === ANJU_PHONE)
-    expect(notice?.text).toContain('New task from Tierra Bot')
+    expect(notice?.text).toContain('New task from Tierra AI')
     expect(noticeFor(ctx.store.tasks[0]!.id)?.purpose).toBe('task_notice')
     const reply = ctx.evolution.sent.find((row) => row.number === JOSHY_PHONE)
-    expect(reply?.text).toBe(`> 🧞‍♂️ Tierra Bot:\n\n${NOT_IMPORTED_SUMMARY}`)
+    expect(reply?.text).toBe(`> 🧞‍♂️ Tierra AI:\n\n${NOT_IMPORTED_SUMMARY}`)
     // Joshy is not the admin: Alex gets the summary as a registered DM about the PO.
     const toAlex = ctx.store.messages.find((row) => row.remoteJid === jid(ALEX_PHONE) && row.purpose === 'po_summary')
     expect(toAlex).toMatchObject({ subjectType: 'customer_po', subjectId: ctx.store.customerPos[0]!.id })
@@ -1626,7 +1626,7 @@ describe('whatsapp audience and leaks', () => {
 
   it('ignores the echo of a message the bot sent', async () => {
     const response = await post(
-      textMessage('echo-1', jid(ALEX_PHONE), '> 🧞‍♂️ Tierra Bot:\n\nSomething the bot said', true),
+      textMessage('echo-1', jid(ALEX_PHONE), '> 🧞‍♂️ Tierra AI:\n\nSomething the bot said', true),
     )
     expect(await response.json()).toEqual({ ignored: true })
     expect(ctx.llm.calls).toBe(0)
@@ -1739,7 +1739,7 @@ describe('whatsapp audience and leaks', () => {
     const media = ctx.evolution.media[0]!
     expect(media).toMatchObject({ number: ALEX_PHONE, mediatype: 'document', mimetype: 'application/pdf' })
     expect(media.media.startsWith('JVBER')).toBe(true)
-    expect(media.caption?.startsWith('> 🧞‍♂️ Tierra Bot:')).toBe(true)
+    expect(media.caption?.startsWith('> 🧞‍♂️ Tierra AI:')).toBe(true)
     expect(ctx.store.messages.find((row) => row.purpose === 'test_pdf')).toMatchObject({
       evolutionMessageId: 'out-1',
       kind: 'document',
@@ -2165,7 +2165,7 @@ describe('P3: WhatsApp groups, party groups and the PO intake pages', () => {
     await ctx.mapGroup(MAPPED)
     expect(await (await post(groupPdf('g-mapped', outsider))).json()).toEqual({ ok: true })
     expect(ctx.evolution.sent.filter((row) => row.number === MAPPED).map((row) => row.text)).toEqual([
-      "> 🧞‍♂️ Tierra Bot:\n\nReceived PO TPO-4401. We'll confirm shortly.",
+      "> 🧞‍♂️ Tierra AI:\n\nReceived PO TPO-4401. We'll confirm shortly.",
     ])
     expect(ctx.evolution.sent.find((row) => row.number === ALEX_PHONE)?.text).toContain(NOT_IMPORTED_SUMMARY)
     expect(ctx.store.customerPos[0]).toMatchObject({ partyGroupId: ctx.store.partyGroups[0]!.id, sourceChat: MAPPED })
@@ -2200,9 +2200,9 @@ describe('P3: WhatsApp groups, party groups and the PO intake pages', () => {
 
   it('answers proceed only for the admin, and only when a PO waits', async () => {
     await post(textMessage('p-anju', `${ANJU_PHONE}@s.whatsapp.net`, 'proceed'))
-    expect(ctx.evolution.sent.at(-1)?.text).toBe('> 🧞‍♂️ Tierra Bot:\n\nOnly the admin can go ahead with a PO.')
+    expect(ctx.evolution.sent.at(-1)?.text).toBe('> 🧞‍♂️ Tierra AI:\n\nOnly the admin can go ahead with a PO.')
     await post(textMessage('p-alex', `${ALEX_PHONE}@s.whatsapp.net`, 'proceed'))
-    expect(ctx.evolution.sent.at(-1)?.text).toBe('> 🧞‍♂️ Tierra Bot:\n\nNo PO is waiting for *proceed*.')
+    expect(ctx.evolution.sent.at(-1)?.text).toBe('> 🧞‍♂️ Tierra AI:\n\nNo PO is waiting for *proceed*.')
     expect(ctx.llm.calls).toBe(0)
   })
 })

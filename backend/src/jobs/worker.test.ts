@@ -168,7 +168,7 @@ describe('job worker', () => {
     }
     await runJob(deps, await queued(deps.store as MemoryStore, 'wa.incoming', { message, audience: 'personal' }))
     expect(modelCalls()).toBe(1)
-    expect(sent.map((row) => row.text)).toEqual(['> 🧞‍♂️ Tierra Bot:\n\nHello from the worker.'])
+    expect(sent.map((row) => row.text)).toEqual(['> 🧞‍♂️ Tierra AI:\n\nHello from the worker.'])
   })
 
   it('rejects a job kind it does not know', async () => {

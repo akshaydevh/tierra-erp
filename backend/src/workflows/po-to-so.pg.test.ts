@@ -30,7 +30,7 @@ const GROUP = '120363777@g.us'
 const ALEX = '919900000000'
 const JOSHY = '919900000001'
 const ANJU = '919900000002'
-const BOT = '> 🧞‍♂️ Tierra Bot:\n\n'
+const BOT = '> 🧞‍♂️ Tierra AI:\n\n'
 
 type Sent = { number: string; text: string; id: string }
 type Media = MediaMessage & { id: string }

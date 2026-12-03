@@ -39,7 +39,7 @@ export function taskNoticeText(task: TaskRecord, raiserName: string, now: Date):
 }
 
 function raiserName(task: TaskRecord): string {
-  if (task.createdVia === 'system') return 'Tierra Bot'
+  if (task.createdVia === 'system') return 'Tierra AI'
   return task.createdByName ?? 'Tierra'
 }
 

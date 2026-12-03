@@ -4,8 +4,8 @@ import { llmTools, runToolCall, type AgentTool, type Effect, type ToolContext, t
 
 export const MAX_ROUNDS = 6
 export const BUDGET_MS = 40_000
-export const COULD_NOT_FINISH = 'Tierra Bot could not finish that — try asking more specifically.'
-export const NOT_CONFIGURED = 'Tierra Bot cannot answer questions right now. The Tierra team will reply.'
+export const COULD_NOT_FINISH = 'Tierra AI could not finish that — try asking more specifically.'
+export const NOT_CONFIGURED = 'Tierra AI cannot answer questions right now. The Tierra team will reply.'
 
 export type LoopInput = {
   model: ChatModel

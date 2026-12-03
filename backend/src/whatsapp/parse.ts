@@ -304,11 +304,12 @@ function exactOwner(phoneNumber: string | null, jid: string): boolean {
 }
 
 /**
- * "Tierra Bot" anywhere, or Tierra called by name: "hey Tierra", "Tierra, …", "…, Tierra?", "@Tierra".
+ * "Tierra Bot" or "Tierra AI" anywhere, or Tierra called by name: "hey Tierra", "Tierra, …", "…, Tierra?", "@Tierra".
  * A sentence about the company ("Tierra Foods dispatched it") is not a call.
  */
 const BOT_CALLS = [
   /tierra\s*bot/i,
+  /\btierra\s*ai\b/i,
   /@tierra\b/i,
   /\b(?:hey|hi+|hello|helo|hai|ok|okay|dear|yo)[\s,]+tierra\b/i,
   /^\W*tierra\s*(?:[,:!?]|$)/i,

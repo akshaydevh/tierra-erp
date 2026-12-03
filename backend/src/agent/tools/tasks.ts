@@ -18,7 +18,7 @@ function taskSummary(task: TaskRecord) {
     holder: task.assigneeName,
     role: task.assigneeRole,
     due: task.dueAt,
-    raisedBy: task.createdVia === 'system' ? 'Tierra Bot' : task.createdByName,
+    raisedBy: task.createdVia === 'system' ? 'Tierra AI' : task.createdByName,
     createdAt: task.createdAt,
   }
 }

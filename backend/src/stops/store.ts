@@ -4,7 +4,7 @@ import type { CauseCategory } from './reply-check'
 // Where production stops are kept (migrations 0023 and 0025). Postgres in the app; an in-memory copy for tests.
 
 export type StopStatus = 'open' | 'restarted' | 'completed' | 'superseded' | 'stale'
-/** stop_post: the stop post named it; follow_up: a later post by the same people; reply: a reply to Tierra Bot. */
+/** stop_post: the stop post named it; follow_up: a later post by the same people; reply: a reply to Tierra AI. */
 export type CauseSource = 'stop_post' | 'follow_up' | 'reply'
 
 export type ProductionStop = {
@@ -26,7 +26,7 @@ export type ProductionStop = {
   /** Whether the reason is specific; null until it is checked. */
   causeClear: boolean | null
   causeCategory: CauseCategory | null
-  /** How many times Tierra Bot asked for the reason. */
+  /** How many times Tierra AI asked for the reason. */
   causeAsks: number
   restartedAt: Date | null
   restartMessageId: string | null
@@ -40,15 +40,15 @@ export type ProductionStop = {
   fixByJid: string | null
   /** Whether what was rectified is specific; null until it is checked. */
   fixClear: boolean | null
-  /** How many times Tierra Bot asked what was rectified. */
+  /** How many times Tierra AI asked what was rectified. */
   fixAsks: number
   /** When the time stopped, a specific reason and a specific fix were all in. */
   loggedAt: Date | null
-  /** What Tierra Bot last asked about this stop in the group. */
+  /** What Tierra AI last asked about this stop in the group. */
   lastQuestion: 'cause' | 'fix' | null
   /** When it last asked, or someone answered that it is not known yet: unanswered, it asks again 30 min later. */
   askedAt: Date | null
-  /** When Tierra Bot asked about a stop with no restart after 60 min. */
+  /** When Tierra AI asked about a stop with no restart after 60 min. */
   remindedAt: Date | null
   /** When the stop stopped being open (restarted, completed, superseded or stale). */
   closedAt: Date | null

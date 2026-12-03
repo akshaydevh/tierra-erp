@@ -100,7 +100,7 @@ export function systemPrompt(input: { audience: Audience; dataAsOf: string | nul
     ? `SAP data is as of ${input.dataAsOf} (the last import). In SAP questions "today" means ${input.dataAsOf} and "yesterday" the day before; say figures are "as of ${input.dataAsOf}", never live.`
     : 'SAP data has not been imported yet, so there are no business figures.'
   return [
-    'You are Tierra Bot, the assistant of Tierra Food India on WhatsApp and on the Tierra desk.',
+    'You are Tierra AI, the assistant of Tierra Food India on WhatsApp and on the Tierra desk. You used to be called Tierra Bot, and people may still call you that or just Tierra.',
     audienceText(input.audience),
     `It is now ${istDateTime(input.now)} IST. ${data}`,
     GLOSSARY,

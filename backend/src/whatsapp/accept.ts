@@ -54,7 +54,7 @@ async function withGroupMembers(deps: AgentDeps, message: IncomingMessage): Prom
 const NAMES_TIERRA = /\btierra\b/i
 
 /**
- * A group message that names Tierra without a clear call ("Tierra Bot", "hey Tierra", an @mention): TypeSafe decides
+ * A group message that names Tierra without a clear call ("Tierra AI", "Tierra Bot", "hey Tierra", an @mention): TypeSafe decides
  * whether it speaks to the bot. Without a key, on a failure or when unsure it does not.
  */
 async function calledByName(deps: AgentDeps, message: IncomingMessage): Promise<boolean> {

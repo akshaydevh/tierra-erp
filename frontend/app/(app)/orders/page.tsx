@@ -103,7 +103,7 @@ async function IntakeTab({ query }: { query: Query }) {
         rows={rows}
         rowKey={(row) => row.id}
         rowHref={(row) => `/orders/po/${row.id}`}
-        empty={<p>No purchase orders received yet. Forward a PO PDF to Tierra Bot, or attach one on the agent desk.</p>}
+        empty={<p>No purchase orders received yet. Forward a PO PDF to Tierra AI, or attach one on the agent desk.</p>}
       />
     </section>
   )
