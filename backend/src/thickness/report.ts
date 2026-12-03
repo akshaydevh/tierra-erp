@@ -4,7 +4,8 @@ import type { Stage, StageTarget } from './target'
 // What the dedicated group sees for each check, and the alert the admin (Alex) gets when too many slices are
 // expected off-band. WhatsApp formatting: *bold*, ``` monospace block. The group post follows the layout JP gave on
 // 2026-12-03: stage and brand, time and sender, target, mean, the readings five to a row with low / high / SD in a
-// monospace block, then the photos skipped.
+// monospace block, then the photos skipped. The mean shows only with a range or no target: against a single target
+// value the SD is taken around that target (stats.ts), and the mean adds nothing (JP, 2026-12-03).
 
 export type ReportInput = {
   stage: Stage
@@ -123,8 +124,9 @@ export function reportText(input: ReportInput): string {
         : 'None of the photos could be read, so no mean or SD.',
     )
   } else {
-    const { stats } = input
-    lines.push(`📊 Mean: ${two(stats.mean)} mm`)
+    const { stats, stageTarget } = input
+    const singleTarget = stageTarget !== null && (stageTarget.min === null || stageTarget.max === null)
+    if (!singleTarget) lines.push(`📊 Mean: ${two(stats.mean)} mm`)
     const band = bandText(stats)
     if (band) lines.push(band)
     lines.push(`Readings (${stats.n})`)

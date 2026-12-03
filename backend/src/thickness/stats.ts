@@ -1,12 +1,17 @@
 import type { StageTarget } from './target'
 
-// The numbers for one thickness check: QC measures about 10 slices with a caliper. The SD is the sample standard
-// deviation (n − 1). "Expected off-band" assumes the slices spread normally around their average and gives the share
-// of all slices that fall outside the day's band, which a 10-slice range check cannot show.
+// The numbers for one thickness check: QC measures about 10 slices with a caliper. The SD depends on the target
+// (agreed with JP 2026-12-03):
+// - a single target value (FG 1.7 mm): the spread around that target, √(Σ(x − target)² / n), since that is the
+//   thickness QC is cutting to; n, not n − 1, because the centre is given rather than worked out from the readings
+// - a range, or no target yet: the sample standard deviation around the readings' average (n − 1)
+// "Expected off-band" (a range only) assumes the slices spread normally around their average and gives the share of
+// all slices that fall outside the day's band, which a 10-slice range check cannot show.
 
 export type CheckStats = {
   n: number
   mean: number
+  /** Around the target with a single target value, else around the mean (see above). */
   sd: number
   min: number
   max: number
@@ -42,8 +47,11 @@ export function checkStats(values: readonly number[], target: StageTarget | null
   if (values.length < MIN_READINGS) return null
   const n = values.length
   const mean = values.reduce((sum, value) => sum + value, 0) / n
-  const sd = Math.sqrt(values.reduce((sum, value) => sum + (value - mean) ** 2, 0) / (n - 1))
   const band = target && target.min !== null && target.max !== null ? { min: target.min, max: target.max } : null
+  const sd =
+    target && !band
+      ? Math.sqrt(values.reduce((sum, value) => sum + (value - target.mean) ** 2, 0) / n)
+      : Math.sqrt(values.reduce((sum, value) => sum + (value - mean) ** 2, 0) / (n - 1))
   let expectedOffPct: number | null = null
   if (band) {
     // all ten identical: no spread, so off-band is all or nothing

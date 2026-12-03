@@ -23,7 +23,19 @@ describe('a thickness check', () => {
 
   it('has no band share with a single target value, and no target at all', () => {
     expect(checkStats([1.6, 1.7, 1.8], { min: null, max: null, mean: 1.65 })).toMatchObject({ outOfBand: null, expectedOffPct: null, offTarget: 0.05 })
-    expect(checkStats([1.6, 1.7, 1.8], null)).toMatchObject({ outOfBand: null, expectedOffPct: null, offTarget: null })
+    expect(checkStats([1.6, 1.7, 1.8], null)).toMatchObject({ outOfBand: null, expectedOffPct: null, offTarget: null, sd: 0.1 })
+  })
+
+  it('takes the SD around a single target value, and around the average with a range or no target', () => {
+    // prabhath's FG album, 3 Dec 2026 1:22 PM, against FG 1.70 mm: √(0.157 / 11) = 0.119
+    const fg = [1.64, 1.76, 1.54, 1.59, 1.67, 1.73, 1.58, 1.47, 1.73, 1.85, 1.56]
+    expect(checkStats(fg, { min: null, max: null, mean: 1.7 })).toMatchObject({ n: 11, mean: 1.647, sd: 0.119 })
+    expect(checkStats(fg, null)).toMatchObject({ mean: 1.647, sd: 0.112 })
+    expect(checkStats(fg, { min: 1.5, max: 1.8, mean: 1.65 })).toMatchObject({ mean: 1.647, sd: 0.112 })
+    // readings all on the target: no spread around it, even though their own SD is also 0
+    expect(checkStats([1.7, 1.7, 1.7], { min: null, max: null, mean: 1.7 })).toMatchObject({ sd: 0 })
+    // tight readings away from the target spread widely around it
+    expect(checkStats([1.9, 1.9, 1.9], { min: null, max: null, mean: 1.7 })).toMatchObject({ sd: 0.2 })
   })
 
   it('needs three readings, and copes with identical ones', () => {

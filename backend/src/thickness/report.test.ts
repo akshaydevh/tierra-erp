@@ -21,13 +21,12 @@ function input(stageTarget: ReportInput['stageTarget']): ReportInput {
 }
 
 describe('the thickness report', () => {
-  it('lays out a check against a single target', () => {
+  it('lays out a check against a single target: no mean, and the SD around the target', () => {
     expect(reportText(input({ min: null, max: null, mean: 1.7 }))).toBe(
       [
         '*FG Thickness* · Tata Fabsta',
         '4:41 PM · Achuu😈',
         '🎯 Target: 1.70 mm',
-        '📊 Mean: 1.68 mm',
         'Readings (14)',
         '```',
         '1.58  1.60  1.80  1.61  1.79',
