@@ -17,6 +17,7 @@ import { dataBrief } from './queries/brief'
 import { startWorker } from './jobs/worker'
 import { createBurstClassifier } from './thickness/classify'
 import { createCaliperReader } from './thickness/reader'
+import { PgProductionStopStore } from './stops/store'
 import { PgThicknessStore } from './thickness/store'
 import { requeueTaskNotices } from './tasks/notify'
 import { HttpEvolution } from './whatsapp/evolution'
@@ -91,6 +92,7 @@ async function main() {
       classify: createBurstClassifier(env),
       readCaliper: createCaliperReader(env),
     },
+    productionStops: new PgProductionStopStore(sql),
   }
   const app = createApp(deps)
   void pointWebhookHere(deps)

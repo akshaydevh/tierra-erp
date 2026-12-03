@@ -1,7 +1,8 @@
 // Plant processes a WhatsApp group can take part in, chosen per group in Settings → WhatsApp groups.
 // A group whose processes were never saved (null) gets the defaults: the TIERRA ADMINISTRATION group, where the
 // peeling shed has always posted its figures, gets the peeling brief; the Qc Dept group, where QC posts its caliper
-// photos, gets the thickness readings. The thickness report has no default: someone picks the group.
+// photos, gets the thickness readings. The thickness report and production stops have no default: someone picks the
+// group (production stops post in the group they watch, so they start only when someone turns them on).
 
 export const GROUP_PROCESSES = [
   {
@@ -18,6 +19,11 @@ export const GROUP_PROCESSES = [
     id: 'thickness_watch',
     label: 'Thickness readings (QC)',
     description: 'Tierra Bot saves the day\'s "Thickness for …" targets posted here and reads every RM / FG caliper album: the value in each photo, the average and the SD. It posts nothing in this group.',
+  },
+  {
+    id: 'production_stops',
+    label: 'Production stops',
+    description: 'Tierra Bot logs each "Production stopped" and "Restarted" posted here. On the restart it replies here with how long production was stopped and tags whoever posted the stop and the restart. It asks why production stopped if no reason was posted, and what was done to fix it; answers are replies to its message. A stop with no restart after 60 min gets one question. Packing machine (P1–P3) stops are not counted.',
   },
   {
     id: 'thickness_report',

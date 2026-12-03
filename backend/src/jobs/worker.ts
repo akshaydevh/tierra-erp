@@ -7,6 +7,7 @@ import { sendTaskNotice } from '../tasks/notify'
 import { runOrderJob } from '../workflows/jobs'
 import { peelingBriefTick, runPeelingJob } from '../workflows/peeling-brief'
 import { peelingReportTick, runPeelingReportJob } from '../workflows/peeling-report'
+import { runProductionStopJob } from '../stops/workflow'
 import { runThicknessJob } from '../thickness/workflow'
 import { sapSyncWatch } from '../workflows/sap-sync'
 import type { ChatKind, IncomingMessage } from '../whatsapp/parse'
@@ -89,6 +90,7 @@ export async function runJob(deps: AgentDeps, job: JobRecord): Promise<void> {
   if (await runPeelingJob(deps, job.kind, job.payload)) return
   if (await runPeelingReportJob(deps, job.kind, job.payload)) return
   if (await runThicknessJob(deps, job.kind, job.payload)) return
+  if (await runProductionStopJob(deps, job.kind, job.payload)) return
   throw new Error(`Unknown job kind ${job.kind}`)
 }
 

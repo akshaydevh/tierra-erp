@@ -12,6 +12,7 @@ import type { CallClassifier, ProceedClassifier } from './classifiers'
 import type { ChatModel } from './llm'
 import type { PhotoRead } from './packet-reader'
 import type { ThicknessDeps } from '../thickness/workflow'
+import type { ProductionStopStore } from '../stops/store'
 
 export type AgentDeps = {
   store: Store
@@ -44,4 +45,6 @@ export type AgentDeps = {
   agentBudgetMs?: number
   /** Slice-thickness SD from the QC group's caliper photos (thickness/workflow.ts). Absent: QC posts are not read. */
   thickness?: ThicknessDeps | null
+  /** Production stops posted in a group with the production_stops process (stops/workflow.ts). Absent: not logged. */
+  productionStops?: ProductionStopStore | null
 }
