@@ -9,12 +9,12 @@ import type { PeelingDay } from '../queries/peeling'
 import { JOB_PEELING_BRIEF, JOB_PEELING_BRIEF_SEND, peelingBriefGroups, peelingBriefTick, queuePeelingBriefSends, sendPeelingBrief } from './peeling-brief'
 
 /** The peeling scale as these tests set it: its last weighment and the day's figures. */
-const scale = vi.hoisted(() => ({ lastAt: null as string | null, infeedKg: 0 }))
+const scale = vi.hoisted(() => ({ lastAt: null as string | null, infeedKg: 0, wasteKg: 50 }))
 vi.mock('../queries/peeling', () => ({
   lastWeighedAt: async () => scale.lastAt,
   peelingDay: async (_sql: unknown, date: string): Promise<PeelingDay> => ({
     date, firstDay: date, lastDay: date, count: 10, lastWeighedAt: scale.lastAt,
-    infeedKg: scale.infeedKg, wasteKg: 50, stemKg: 7, unmaturedKg: 1.5, otherKg: 0,
+    infeedKg: scale.infeedKg, wasteKg: scale.wasteKg, stemKg: 7, unmaturedKg: 1.5, otherKg: 0,
     products: [], people: [], hours: [], reader: null,
     categories: [{ id: 'c1', name: 'Female', people: 3, peelers: 3, count: 10, infeedKg: scale.infeedKg, wasteKg: 50, stemKg: 0, unmaturedKg: 0, otherKg: 0 }],
   }),
@@ -23,6 +23,7 @@ vi.mock('../queries/peeling', () => ({
 beforeEach(() => {
   scale.lastAt = '2026-11-30T08:18:00+05:30'
   scale.infeedKg = 100
+  scale.wasteKg = 50
 })
 
 const ADMIN = '120363000000001@g.us'
@@ -123,6 +124,23 @@ describe('the live peeling brief', () => {
     scale.infeedKg = 180
     await sendPeelingBrief(deps, { ...state, jid: ADMIN })
     expect(sent).toHaveLength(1)
+  })
+
+  it('leads each group\'s brief with the figure that moved since the brief that group last got', async () => {
+    const { deps, queued, sent } = setup()
+    await peelingBriefTick(deps)
+    const first = queued[0]!.payload as Parameters<typeof queuePeelingBriefSends>[1]
+    await sendPeelingBrief(deps, { ...first, jid: ADMIN })
+    expect(sent[0]!.text).toContain('🍌 Infeed: *100.0 kg*')
+    // only peel waste is weighed in next
+    scale.wasteKg = 62.5
+    await peelingBriefTick(deps)
+    const second = queued[1]!.payload as Parameters<typeof queuePeelingBriefSends>[1]
+    await sendPeelingBrief(deps, { ...second, jid: ADMIN })
+    await sendPeelingBrief(deps, { ...second, jid: QC })
+    expect(sent[1]!.text).toContain('🗑️ Peel waste: *62.5 kg*\n\n```\n🍌 Infeed     100.0 kg\n')
+    // Qc Dept never got the first brief: the infeed leads
+    expect(sent[2]!.text).toContain('🍌 Infeed: *100.0 kg*')
   })
 })
 

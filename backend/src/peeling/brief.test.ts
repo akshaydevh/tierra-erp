@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { PeelingCategoryDay, PeelingDay, PeelingPerson } from '../queries/peeling'
-import { askedDay, briefFigures, briefKey, briefText, dayReportText, isPeelingDone, isPeelingQuestion, netWeightShares, peelingLiveToday, type BriefFigures } from './brief'
+import { askedDay, briefFigures, briefKey, briefText, briefTop, dayReportText, figuresFromKey, isPeelingDone, isPeelingQuestion, netWeightShares, peelingLiveToday, type BriefFigures } from './brief'
 import { groupProcesses, hasProcess } from '../domain/group-processes'
 
 const category = (id: string | null, name: string, infeedKg: number, peelers = 5): PeelingCategoryDay => ({
@@ -54,7 +54,7 @@ describe('the peeling brief', () => {
   const now: BriefFigures = { date: '2026-12-03', infeedKg: 2604.2, wasteKg: 578.2, stemKg: 77.8, unmaturedKg: 0, maleKg: 836.7, femaleKg: 1767.5 }
   const at = new Date('2026-12-03T12:07:00+05:30')
 
-  it('says nothing about what changed since the last brief', () => {
+  it('leads with the infeed on the day\'s first brief, or against another day\'s', () => {
     expect(briefText(now, at)).toBe(
       [
         '*Peeling Brief* · 3/12/26 12:07 PM',
@@ -71,6 +71,45 @@ describe('the peeling brief', () => {
         '```',
       ].join('\n'),
     )
+    expect(briefTop(now, { ...now, date: '2026-12-02', wasteKg: 1 })).toBe('infeed')
+  })
+
+  it('leads with the figure that changed, and puts the infeed in the table', () => {
+    expect(briefText(now, at, { ...now, wasteKg: 543.3 })).toBe(
+      [
+        '*Peeling Brief* · 3/12/26 12:07 PM',
+        '',
+        '🗑️ Peel waste: *578.2 kg*',
+        '',
+        '```',
+        '🍌 Infeed     2,604.2 kg',
+        '🌿 Stem          77.8 kg',
+        '🌱 Unmatured      0.0 kg',
+        '',
+        '👨 Male         836.7 kg',
+        '👩 Female     1,767.5 kg',
+        '```',
+      ].join('\n'),
+    )
+  })
+
+  it('picks infeed, then peel waste, then unmatured, then stem when several changed', () => {
+    expect(briefTop(now, { ...now, infeedKg: 2583.7, femaleKg: 1747, wasteKg: 543.3, stemKg: 70 })).toBe('infeed')
+    expect(briefTop(now, { ...now, wasteKg: 543.3, unmaturedKg: 1, stemKg: 70 })).toBe('waste')
+    expect(briefTop(now, { ...now, unmaturedKg: 1, stemKg: 70 })).toBe('unmatured')
+    expect(briefTop(now, { ...now, stemKg: 70 })).toBe('stem')
+    // below what the brief prints, or only the male / female split moved: the infeed leads
+    expect(briefTop(now, { ...now, wasteKg: 578.24 })).toBe('infeed')
+    expect(briefTop(now, { ...now, maleKg: 800, femaleKg: 1804.2 })).toBe('infeed')
+    expect(briefText(now, at, { ...now, stemKg: 70 })).toContain('🌿 Stem: *77.8 kg*\n\n```\n🍌 Infeed      2,604.2 kg\n🗑️ Peel waste    578.2 kg\n🌱 Unmatured       0.0 kg\n')
+  })
+
+  it('reads the figures back from the key each brief is sent with', () => {
+    expect(figuresFromKey(briefKey(now))).toEqual(now)
+    expect(figuresFromKey(briefKey({ ...now, maleKg: null, femaleKg: null }))).toMatchObject({ maleKg: null, femaleKg: null })
+    // briefs sent before the key was kept carry a hash
+    expect(figuresFromKey('2026-12-03:1f3a9c0d2b4e5f60')).toBeNull()
+    expect(figuresFromKey(null)).toBeNull()
   })
 
   it('works out the wastage by net weight the agent and the daily report give', () => {

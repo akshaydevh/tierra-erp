@@ -4,8 +4,9 @@ import type { SapSql } from '../sap/db'
 
 // The peeling brief: the day so far at the peeling-shed scale, with the figures the shed used to type into the
 // Administration group (infeed, peel waste, stem, unmatured, and the infeed peeled by men and women). Laid out as JP
-// asked on 2026-12-03: date and time in the head, the infeed in bold (🍌), then the weights in an aligned monospace
-// table, each row with its emoji: no percentages, and nothing on what changed since the last brief. Infeed is the peeled fruit;
+// asked on 2026-12-03: date and time in the head; in bold, the figure that changed since the group's last brief
+// (infeed, then peel waste, unmatured, stem; infeed on the day's first brief); then the other weights in an aligned
+// monospace table, each row with its emoji, and no percentages. Infeed is the peeled fruit;
 // the daily report (dayReportText) adds peel waste, stem and unmatured as shares of the total weight in (infeed + peel
 // waste + stem + unmatured, "wastage by net weight") and Male / Female as shares of the infeed.
 
@@ -120,21 +121,46 @@ function table(rows: Array<Row | null>): string {
     .join('\n')
 }
 
-const ICON = { waste: '🗑️', stem: '🌿', unmatured: '🌱', other: '🍂', male: '👨', female: '👩' } as const
+const ICON = { infeed: '🍌', waste: '🗑️', stem: '🌿', unmatured: '🌱', other: '🍂', male: '👨', female: '👩' } as const
 
-/** The brief as posted on WhatsApp (the bot's header is added when it is sent). */
-export function briefText(figures: BriefFigures, at: Date): string {
+/** The four weighed figures the brief can put on top. */
+type Weight = 'infeed' | 'waste' | 'stem' | 'unmatured'
+const WEIGHT: Record<Weight, { icon: string; label: string; of: (figures: Weighed) => number }> = {
+  infeed: { icon: ICON.infeed, label: 'Infeed', of: (figures) => figures.infeedKg },
+  waste: { icon: ICON.waste, label: 'Peel waste', of: (figures) => figures.wasteKg },
+  stem: { icon: ICON.stem, label: 'Stem', of: (figures) => figures.stemKg },
+  unmatured: { icon: ICON.unmatured, label: 'Unmatured', of: (figures) => figures.unmaturedKg },
+}
+/** Which changed figure goes on top when several moved (JP, 2026-12-03). */
+const TOP_FIRST: Weight[] = ['infeed', 'waste', 'unmatured', 'stem']
+/** The order of the rest in the table. */
+const ROWS: Weight[] = ['infeed', 'waste', 'stem', 'unmatured']
+
+/**
+ * The figure the brief leads with: the first that changed since the group's last brief that day, in the order
+ * infeed, peel waste, unmatured, stem. Infeed when there is no earlier brief that day, or none of them moved.
+ */
+export function briefTop(figures: BriefFigures, previous: BriefFigures | null): Weight {
+  if (!previous || previous.date !== figures.date) return 'infeed'
+  return TOP_FIRST.find((weight) => tenth(WEIGHT[weight].of(figures)) !== tenth(WEIGHT[weight].of(previous))) ?? 'infeed'
+}
+
+/**
+ * The brief as posted on WhatsApp (the bot's header is added when it is sent). `previous`: the figures of the group's
+ * last brief, so the figure that moved leads in bold (briefTop); the others follow in the table.
+ */
+export function briefText(figures: BriefFigures, at: Date, previous: BriefFigures | null = null): string {
   const row = (icon: string, name: string, value: number | null): Row => [icon, name, value === null ? '—' : kg(value), '']
+  const top = briefTop(figures, previous)
+  const lead = WEIGHT[top]
   return [
     `*Peeling Brief* · ${briefShortDate(figures.date)} ${briefTime(at)}`,
     '',
-    `🍌 Infeed: *${kg(figures.infeedKg)}*`,
+    `${lead.icon} ${lead.label}: *${kg(lead.of(figures))}*`,
     '',
     '```',
     table([
-      row(ICON.waste, 'Peel waste', figures.wasteKg),
-      row(ICON.stem, 'Stem', figures.stemKg),
-      row(ICON.unmatured, 'Unmatured', figures.unmaturedKg),
+      ...ROWS.filter((weight) => weight !== top).map((weight) => row(WEIGHT[weight].icon, WEIGHT[weight].label, WEIGHT[weight].of(figures))),
       null,
       row(ICON.male, 'Male', figures.maleKg),
       row(ICON.female, 'Female', figures.femaleKg),
@@ -173,7 +199,7 @@ export function dayReportText(day: PeelingDay & { date: string }, updated = fals
     `*Daily Peeling Report*${updated ? ' (updated)' : ''} · ${briefShortDate(figures.date)}`,
     [hours ? `🕒 Weighed ${hours}` : null, `${count(day.count)} weighment${day.count === 1 ? '' : 's'}`].filter(Boolean).join(' · '),
     '',
-    `🍌 Infeed: *${kg(figures.infeedKg)}*`,
+    `${ICON.infeed} Infeed: *${kg(figures.infeedKg)}*`,
     '',
     '```',
     table([
@@ -288,4 +314,15 @@ export function briefKey(figures: BriefFigures): string {
   return [figures.date, figures.infeedKg, figures.wasteKg, figures.stemKg, figures.unmaturedKg, figures.maleKg, figures.femaleKg]
     .map((value) => (typeof value === 'string' ? value : shown(value)))
     .join('|')
+}
+
+/** The figures back from a briefKey (kept as the subject of each brief sent); null for anything else. */
+export function figuresFromKey(key: string | null | undefined): BriefFigures | null {
+  const parts = (key ?? '').split('|')
+  if (parts.length !== 7 || !/^\d{4}-\d{2}-\d{2}$/.test(parts[0])) return null
+  const values = parts.slice(1).map((part) => (part === '-' ? null : Number(part)))
+  if (values.some((value) => value !== null && !Number.isFinite(value))) return null
+  const [infeedKg, wasteKg, stemKg, unmaturedKg, maleKg, femaleKg] = values
+  if (infeedKg === null || wasteKg === null || stemKg === null || unmaturedKg === null) return null
+  return { date: parts[0], infeedKg, wasteKg, stemKg, unmaturedKg, maleKg, femaleKg }
 }
