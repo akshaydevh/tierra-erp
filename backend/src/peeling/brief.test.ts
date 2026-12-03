@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { PeelingCategoryDay, PeelingDay } from '../queries/peeling'
-import { askedDay, briefFigures, briefKey, briefText, figuresFromKey, isPeelingQuestion, peelingLiveToday, type BriefFigures } from './brief'
+import { askedDay, briefFigures, briefKey, briefText, figuresFromKey, isPeelingQuestion, netWeightShares, peelingLiveToday, type BriefFigures } from './brief'
 import { groupProcesses, hasProcess } from '../domain/group-processes'
 
 const category = (id: string | null, name: string, infeedKg: number, peelers = 5): PeelingCategoryDay => ({
@@ -85,6 +85,12 @@ describe('the peeling brief', () => {
     for (const previous of [null, { ...now, date: '2026-12-02', infeedKg: 10 }, { ...now, infeedKg: 2604.24 }]) {
       expect(briefText(now, at, previous)).toContain('Infeed: *2,604.2 kg*\n\n```')
     }
+  })
+
+  it('gives the agent the same wastage by net weight the brief prints', () => {
+    expect(netWeightShares(now)).toEqual({ totalInKg: 3260.2, peelWastePct: 17.7, stemPct: 2.4, unmaturedPct: 0 })
+    expect(briefText(now, at)).toContain('Peel waste    578.2 kg  17.7%\nStem           77.8 kg   2.4%')
+    expect(netWeightShares({ infeedKg: 0, wasteKg: 0, stemKg: 0, unmaturedKg: 0 })).toBeNull()
   })
 
   it('reads the figures back from the key each brief is sent with', () => {

@@ -20,7 +20,7 @@ export type BriefFigures = {
   wasteKg: number
   stemKg: number
   unmaturedKg: number
-  /** Infeed (fruit given to peelers) of the Male / Female categories, in kg; null when there is no such category. */
+  /** Infeed (peeled fruit) of the Male / Female categories, in kg; null when there is no such category. */
   maleKg: number | null
   femaleKg: number | null
 }
@@ -67,8 +67,36 @@ export function briefTime(at: Date): string {
 /** A figure as the brief prints it: to 0.1 kg. Shares are worked out from these, so the text changes only with briefKey. */
 const tenth = (value: number) => Math.round(value * 10) / 10
 
+/** part as % of whole to 0.1, from the figures as printed; null when the whole is nothing. */
+function pct(part: number, whole: number): number | null {
+  return tenth(whole) > 0 ? Math.round((tenth(part) / tenth(whole)) * 1000) / 10 : null
+}
+
 function share(part: number, whole: number): string {
-  return tenth(whole) > 0 ? `${(Math.round((tenth(part) / tenth(whole)) * 1000) / 10).toFixed(1)}%` : ''
+  const value = pct(part, whole)
+  return value === null ? '' : `${value.toFixed(1)}%`
+}
+
+type Weighed = Pick<BriefFigures, 'infeedKg' | 'wasteKg' | 'stemKg' | 'unmaturedKg'>
+
+/** All that came in: infeed (the peeled fruit) + peel waste + stem + unmatured, as printed. */
+function totalIn(figures: Weighed): number {
+  return tenth(tenth(figures.infeedKg) + tenth(figures.wasteKg) + tenth(figures.stemKg) + tenth(figures.unmaturedKg))
+}
+
+/**
+ * Wastage by net weight, the shares the brief prints: peel waste, stem and unmatured as % of the total weight in
+ * (infeed + peel waste + stem + unmatured). Null before anything is weighed.
+ */
+export function netWeightShares(figures: Weighed): { totalInKg: number; peelWastePct: number; stemPct: number; unmaturedPct: number } | null {
+  const total = totalIn(figures)
+  if (total <= 0) return null
+  return {
+    totalInKg: total,
+    peelWastePct: pct(figures.wasteKg, total)!,
+    stemPct: pct(figures.stemKg, total)!,
+    unmaturedPct: pct(figures.unmaturedKg, total)!,
+  }
 }
 
 /** Rows of label, kg and share, padded into columns; an empty row is a gap. */
@@ -123,8 +151,8 @@ function changeLines(figures: BriefFigures, previous: BriefFigures): string[] {
  */
 export function briefText(figures: BriefFigures, at: Date, previous: BriefFigures | null = null): string {
   const infeed = figures.infeedKg
-  const totalIn = tenth(infeed) + tenth(figures.wasteKg) + tenth(figures.stemKg) + tenth(figures.unmaturedKg)
-  const loss = (name: string, value: number): [string, string, string] => [name, kg(value), share(value, totalIn)]
+  const total = totalIn(figures)
+  const loss = (name: string, value: number): [string, string, string] => [name, kg(value), share(value, total)]
   const peeler = (name: string, value: number | null): [string, string, string] =>
     value === null ? [name, '—', ''] : [name, kg(value), share(value, infeed)]
   const lines = [`*Peeling Brief* · ${briefShortDate(figures.date)} ${briefTime(at)}`, '', `Infeed: *${kg(infeed)}*`]

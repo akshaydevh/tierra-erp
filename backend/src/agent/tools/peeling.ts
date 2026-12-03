@@ -1,5 +1,5 @@
 import { z } from 'zod/v4'
-import { peelingBrief } from '../../peeling/brief'
+import { netWeightShares, peelingBrief } from '../../peeling/brief'
 import { istToday } from '../refs'
 import { defineTool, isoDay } from './types'
 
@@ -8,7 +8,7 @@ export const peelingTools = [
   defineTool({
     name: 'peeling_day',
     description:
-      'Peeling at the peeling-shed scale for one day, live during the day (India time): infeed (fruit given to peelers), peel waste, stem, unmatured and other (ripened) in kg, the infeed peeled by the Male and Female categories (kg), each category, hour by hour and the top peelers, plus the peeling brief text. Use it for any peeling, infeed, peel waste, stem or unmatured question. Without a date: today; if nothing is weighed yet today it says so and gives the last day that had peeling. Not in SAP.',
+      'Peeling at the peeling-shed scale for one day, live during the day (India time): infeed (the peeled fruit), peel waste, stem, unmatured and other (ripened) in kg; wastage by net weight (peel waste, stem and unmatured as % of the total weight in: infeed + peel waste + stem + unmatured, the same % the peeling brief shows); the infeed peeled by the Male and Female categories (kg), each category, hour by hour and the top peelers, plus the peeling brief text. Use it for any peeling, infeed, peel waste, stem or unmatured question; give waste % by net weight, never as a share of infeed. Without a date: today; if nothing is weighed yet today it says so and gives the last day that had peeling. Not in SAP.',
     scope: 'internal',
     args: z.object({ date: isoDay.optional() }),
     async run(ctx, args) {
@@ -33,7 +33,8 @@ export const peelingTools = [
         today: date === today,
         lastWeighedAt: day.lastWeighedAt,
         totals: { infeedKg: day.infeedKg, peelWasteKg: day.wasteKg, stemKg: day.stemKg, unmaturedKg: day.unmaturedKg, otherKg: day.otherKg },
-        peelWastePctOfInfeed: day.infeedKg > 0 ? Math.round((day.wasteKg / day.infeedKg) * 1000) / 10 : null,
+        // peel waste, stem and unmatured ÷ (infeed + peel waste + stem + unmatured), as the brief prints them
+        wastageByNetWeight: netWeightShares(figures),
         maleInfeedKg: figures.maleKg,
         femaleInfeedKg: figures.femaleKg,
         categories: day.categories.map((row) => ({

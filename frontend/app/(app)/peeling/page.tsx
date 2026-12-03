@@ -19,10 +19,21 @@ type Hour = PeelingResponse['hours'][number]
 
 const kg = (value: number) => `${num(value, 1)} kg`
 
-/** Peel weighed back as a share of the fruit given out. */
-function wastePct(infeedKg: number, wasteKg: number): string {
-  return infeedKg > 0 ? `${num((wasteKg / infeedKg) * 100, 1)}%` : '—'
+/**
+ * Wastage by net weight, as the WhatsApp peeling brief gives it: a part as a share of everything weighed in, infeed (the
+ * peeled fruit) + peel waste + stem + unmatured.
+ */
+function netPct(row: PeelingKg, partKg: number): string {
+  const total = row.infeedKg + row.wasteKg + row.stemKg + row.unmaturedKg
+  return total > 0 ? `${num((partKg / total) * 100, 1)}%` : '—'
 }
+
+/** Peel waste by net weight; a dash for a row that peeled nothing (a stem or unmatured bin). */
+function wastePct(row: PeelingKg): string {
+  return row.infeedKg + row.wasteKg > 0 ? netPct(row, row.wasteKg) : '—'
+}
+
+const NET_WEIGHT_NOTE = 'Waste % is peel waste ÷ (infeed + peel waste + stem + unmatured), by net weight as in the peeling brief.'
 
 const KIND_LABEL: Record<Product['kind'], string> = {
   infeed: 'Infeed',
@@ -54,7 +65,7 @@ function categoryColumns(showOther: boolean): Column<PeelingCategoryDay>[] {
     { key: 'infeedKg', label: 'Infeed', num: true, render: (row) => kg(row.infeedKg) },
     { key: 'each', label: 'Infeed per peeler', num: true, render: (row) => (row.peelers > 0 ? kg(row.infeedKg / row.peelers) : '—') },
     { key: 'wasteKg', label: 'Peel waste', num: true, render: (row) => kg(row.wasteKg) },
-    { key: 'pct', label: 'Waste %', num: true, render: (row) => wastePct(row.infeedKg, row.wasteKg) },
+    { key: 'pct', label: 'Waste %', num: true, render: (row) => wastePct(row) },
     ...kgColumns<PeelingCategoryDay>(showOther),
   ]
 }
@@ -69,7 +80,7 @@ function peopleColumns(categoryName: Map<string, string>, showOther: boolean): C
   ...category,
   { key: 'infeedKg', label: 'Infeed', num: true, render: (row) => kg(row.infeedKg) },
   { key: 'wasteKg', label: 'Peel waste', num: true, render: (row) => kg(row.wasteKg) },
-  { key: 'pct', label: 'Waste %', num: true, render: (row) => wastePct(row.infeedKg, row.wasteKg) },
+  { key: 'pct', label: 'Waste %', num: true, render: (row) => wastePct(row) },
   ...kgColumns<PeelingPerson>(showOther),
   { key: 'firstAt', label: 'First', num: true, render: (row) => time(row.firstAt) },
   { key: 'lastAt', label: 'Last', num: true, render: (row) => time(row.lastAt) },
@@ -164,6 +175,7 @@ export default async function PeelingPage({ searchParams }: { searchParams: Sear
   const after = addDays(shown, 1)
   // ripened and the rest: a column in the tables on a day that has some, no card of its own
   const showOther = data.otherKg > 0
+  const weighedIn = data.infeedKg + data.wasteKg + data.stemKg + data.unmaturedKg > 0
 
   return (
     <>
@@ -193,26 +205,26 @@ export default async function PeelingPage({ searchParams }: { searchParams: Sear
           tone="leaf"
           label="Infeed"
           value={kg(data.infeedKg)}
-          stamp={data.lastWeighedAt ? `Fruit given to peelers · last weighed ${time(data.lastWeighedAt)}` : 'Fruit given to peelers'}
+          stamp={data.lastWeighedAt ? `Peeled fruit · last weighed ${time(data.lastWeighedAt)}` : 'Peeled fruit'}
         />
         <Kpi
           chip="PW"
           tone="amber"
           label="Peel waste"
           value={kg(data.wasteKg)}
-          stamp={data.infeedKg > 0 ? `${wastePct(data.infeedKg, data.wasteKg)} of infeed` : 'No infeed weighed'}
+          stamp={weighedIn ? `${netPct(data, data.wasteKg)} by net weight` : 'Nothing weighed yet'}
         />
         <Kpi
           chip="ST"
           label="Stem"
           value={kg(data.stemKg)}
-          stamp={data.infeedKg > 0 ? `${num((data.stemKg / data.infeedKg) * 100, 1)}% of infeed` : 'Stem bins'}
+          stamp={weighedIn ? `${netPct(data, data.stemKg)} by net weight` : 'Stem bins'}
         />
         <Kpi
           chip="UM"
           label="Unmatured"
           value={kg(data.unmaturedKg)}
-          stamp={data.infeedKg > 0 ? `${num((data.unmaturedKg / data.infeedKg) * 100, 1)}% of infeed` : 'Immature fruit set aside'}
+          stamp={weighedIn ? `${netPct(data, data.unmaturedKg)} by net weight` : 'Immature fruit set aside'}
         />
       </KpiStrip>
       {data.categories.length > 0 || canEdit ? (
@@ -220,7 +232,7 @@ export default async function PeelingPage({ searchParams }: { searchParams: Sear
           <SectionHead
             id="peeling-categories"
             title={`By category on ${day(shown)}`}
-            sub="Infeed per peeler is the category's infeed divided by its people who were given fruit that day."
+            sub={`Infeed per peeler is the category's infeed divided by its people who were given fruit that day. ${NET_WEIGHT_NOTE}`}
           />
           {data.categories.length > 0 ? (
             <DataTable
@@ -241,7 +253,7 @@ export default async function PeelingPage({ searchParams }: { searchParams: Sear
         <SectionHead
           id="peeling-people"
           title={`By person on ${day(shown)}`}
-          sub="Each person is the card tapped at the scale. Bins such as stem and unmatured are entered at the scale like a person, so they appear here too."
+          sub={`Each person is the card tapped at the scale. Bins such as stem and unmatured are entered at the scale like a person, so they appear here too. ${NET_WEIGHT_NOTE}`}
         />
         <DataTable
           caption={`Weight per person on ${day(shown)}`}
@@ -252,7 +264,7 @@ export default async function PeelingPage({ searchParams }: { searchParams: Sear
           total={{
             infeedKg: kg(data.infeedKg),
             wasteKg: kg(data.wasteKg),
-            pct: wastePct(data.infeedKg, data.wasteKg),
+            pct: wastePct(data),
             stemKg: kg(data.stemKg),
             unmaturedKg: kg(data.unmaturedKg),
             ...(showOther ? { otherKg: kg(data.otherKg) } : {}),
