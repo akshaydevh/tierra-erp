@@ -116,9 +116,9 @@ describe('the live peeling brief', () => {
     expect(queued.slice(1)).toEqual([expect.objectContaining({ kind: JOB_PEELING_BRIEF_SEND, payload: { ...state, jid: ADMIN }, maxAttempts: 3 })])
     await sendPeelingBrief(deps, { ...state, jid: ADMIN })
     expect(sent).toHaveLength(1)
-    expect(sent[0]!.text).toContain('Time: 8:19 AM')
-    expect(sent[0]!.text).toContain('Infeed: 100.0 kg')
-    expect(sent[0]!.text).toContain('Female: 100.0 kg')
+    expect(sent[0]!.text).toContain('🕑 As of 8:19 AM')
+    expect(sent[0]!.text).toContain('🍌 Infeed: *100.0 kg*')
+    expect(sent[0]!.text).toMatch(/\nFemale +100\.0 kg  100\.0%\n/)
     expect((await store.findMessage('out-1'))?.purpose).toBe('peeling_brief')
     scale.infeedKg = 180
     await sendPeelingBrief(deps, { ...state, jid: ADMIN })

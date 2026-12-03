@@ -2,8 +2,9 @@ import { findDates, istToday } from '../agent/refs'
 import { peelingDay, type PeelingCategoryDay, type PeelingDay } from '../queries/peeling'
 import type { SapSql } from '../sap/db'
 
-// The peeling brief: the day so far at the peeling-shed scale, in the plain template the shed used to type into
-// the Administration group (date, time, infeed, peel waste, stem, unmatured, and the infeed peeled by men and women).
+// The peeling brief: the day so far at the peeling-shed scale, with the figures the shed used to type into the
+// Administration group (infeed, peel waste, stem, unmatured, and the infeed peeled by men and women). Laid out like the
+// thickness report (2026-12-03): the infeed in bold, then an aligned monospace table with each figure's share of infeed.
 
 const IST = 'Asia/Kolkata'
 
@@ -55,20 +56,49 @@ export function briefTime(at: Date): string {
   return new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', hour12: true, timeZone: IST }).format(at)
 }
 
+/** A figure as the brief prints it: to 0.1 kg. Shares are worked out from these, so the text changes only with briefKey. */
+const tenth = (value: number) => Math.round(value * 10) / 10
+
+function share(part: number, whole: number): string {
+  return whole > 0 ? `${(Math.round((tenth(part) / tenth(whole)) * 1000) / 10).toFixed(1)}%` : ''
+}
+
+/** Rows of label, kg and share, padded into columns; an empty row is a gap. */
+function table(rows: Array<[string, string, string] | null>): string {
+  const filled = rows.filter((row): row is [string, string, string] => row !== null)
+  const width = (column: number) => Math.max(...filled.map((row) => row[column].length))
+  const [label, weight, pct] = [width(0), width(1), width(2)]
+  return rows
+    .map((row) => {
+      if (!row) return ''
+      const line = `${row[0].padEnd(label)}  ${row[1].padStart(weight)}`
+      return row[2] ? `${line}  ${row[2].padStart(pct)}` : line.trimEnd()
+    })
+    .join('\n')
+}
+
 /** The brief as posted on WhatsApp (the bot's header is added when it is sent). */
 export function briefText(figures: BriefFigures, at: Date): string {
-  return [
-    '*Peeling brief*',
-    `Date: ${briefDate(figures.date)}`,
-    `Time: ${briefTime(at)}`,
-    '',
-    `Infeed: ${kg(figures.infeedKg)}`,
-    `Peel waste: ${kg(figures.wasteKg)}`,
-    `Stem: ${kg(figures.stemKg)}`,
-    `Unmatured: ${kg(figures.unmaturedKg)}`,
-    `Male: ${figures.maleKg === null ? '—' : kg(figures.maleKg)}`,
-    `Female: ${figures.femaleKg === null ? '—' : kg(figures.femaleKg)}`,
-  ].join('\n')
+  const infeed = figures.infeedKg
+  const row = (name: string, value: number | null): [string, string, string] =>
+    value === null ? [name, '—', ''] : [name, kg(value), share(value, infeed)]
+  const lines = [
+    `*Peeling Brief* · ${briefDate(figures.date)}`,
+    `🕑 As of ${briefTime(at)}`,
+    `🍌 Infeed: *${kg(infeed)}*`,
+    '```',
+    table([
+      row('Peel waste', figures.wasteKg),
+      row('Stem', figures.stemKg),
+      row('Unmatured', figures.unmaturedKg),
+      null,
+      row('Male', figures.maleKg),
+      row('Female', figures.femaleKg),
+    ]),
+    '```',
+  ]
+  if (tenth(infeed) > 0) lines.push('_% of infeed_')
+  return lines.join('\n')
 }
 
 /**

@@ -14,20 +14,22 @@ const day = (categories: PeelingCategoryDay[]): PeelingDay & { date: string } =>
 })
 
 describe('the peeling brief', () => {
-  it('fills the plain template: date, time, infeed, peel waste, stem, unmatured, male and female infeed', () => {
+  it('shows the infeed, then peel waste, stem, unmatured, male and female infeed with their share of it', () => {
     const figures = briefFigures(day([category('c1', 'Male', 820.5), category('c2', 'Female', 1525.14), category(null, 'Not in a category', 0)]))
     expect(briefText(figures, new Date('2026-11-30T08:30:00Z'))).toBe(
       [
-        '*Peeling brief*',
-        'Date: 30 Nov 2026',
-        'Time: 2:00 PM',
+        '*Peeling Brief* · 30 Nov 2026',
+        '🕑 As of 2:00 PM',
+        '🍌 Infeed: *2,345.6 kg*',
+        '```',
+        'Peel waste  1,234.5 kg  52.6%',
+        'Stem          210.0 kg   9.0%',
+        'Unmatured      12.3 kg   0.5%',
         '',
-        'Infeed: 2,345.6 kg',
-        'Peel waste: 1,234.5 kg',
-        'Stem: 210.0 kg',
-        'Unmatured: 12.3 kg',
-        'Male: 820.5 kg',
-        'Female: 1,525.1 kg',
+        'Male          820.5 kg  35.0%',
+        'Female      1,525.1 kg  65.0%',
+        '```',
+        '_% of infeed_',
       ].join('\n'),
     )
   })
@@ -37,7 +39,14 @@ describe('the peeling brief', () => {
     // "Female" is not read as "Male", and a category with no infeed yet still shows 0 kg
     expect(briefFigures(day([category('b', 'Female', 0)]))).toMatchObject({ maleKg: null, femaleKg: 0 })
     expect(briefFigures(day([category('a', 'Shift A', 900)]))).toMatchObject({ maleKg: null, femaleKg: null })
-    expect(briefText(briefFigures(day([])), new Date('2026-11-30T03:30:00Z'))).toContain('Male: —\nFemale: —')
+    expect(briefText(briefFigures(day([])), new Date('2026-11-30T03:30:00Z'))).toContain('Male                 —\nFemale               —\n```')
+  })
+
+  it('leaves out the shares when nothing has gone in yet', () => {
+    const empty = { date: '2026-11-30', infeedKg: 0, wasteKg: 0, stemKg: 0, unmaturedKg: 0, maleKg: 0, femaleKg: null }
+    const text = briefText(empty, new Date('2026-11-30T03:30:00Z'))
+    expect(text).toContain('```\nPeel waste  0.0 kg\nStem        0.0 kg\nUnmatured   0.0 kg\n\nMale        0.0 kg\nFemale           —\n```')
+    expect(text).not.toContain('%')
   })
 })
 
