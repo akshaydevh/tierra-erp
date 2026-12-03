@@ -2,7 +2,9 @@ import { ALERT_OFF_PCT, type CheckStats } from './stats'
 import type { Stage, StageTarget } from './target'
 
 // What the dedicated group sees for each check, and the alert the admin (Alex) gets when too many slices are
-// expected off-band. WhatsApp formatting: *bold*.
+// expected off-band. WhatsApp formatting: *bold*, ``` monospace block. The group post follows the layout JP gave on
+// 2026-12-03: stage and brand, time and sender, target, mean, the readings five to a row with low / high / SD in a
+// monospace block, then the photos skipped.
 
 export type ReportInput = {
   stage: Stage
@@ -13,8 +15,8 @@ export type ReportInput = {
   istDate: string
   target: { brands: string | null; istDate: string } | null
   stageTarget: StageTarget | null
-  /** The readings used, in photo order. */
-  values: number[]
+  /** The readings used, in photo order, with the photo each came from (1-based, as QC sent them). */
+  readings: Array<{ photo: number; valueMm: number }>
   /** Photos left out of the numbers, and why. */
   leftOut: Array<{ photo: number; note: string }>
   stats: CheckStats | null
@@ -22,7 +24,7 @@ export type ReportInput = {
   captionNote: string | null
 }
 
-const STAGE_NAME: Record<Stage, string> = { rm: 'RM thickness', fg: 'FG thickness' }
+const STAGE_NAME: Record<Stage, string> = { rm: 'RM Thickness', fg: 'FG Thickness' }
 
 const IST_TIME = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit', hour12: true })
 const SHORT_DATE = new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'short' })
@@ -42,6 +44,7 @@ function mm(value: number): string {
 
 const two = (value: number) => value.toFixed(2)
 
+/** The alert's target sentence. */
 function targetLine(input: ReportInput): string {
   const { stageTarget, target } = input
   if (!stageTarget || !target) return 'No target posted yet, so the band is not checked.'
@@ -60,44 +63,75 @@ function offTargetText(offTarget: number | null, label: string): string | null {
   return `${two(Math.abs(offTarget))} ${offTarget > 0 ? 'above' : 'below'} the ${label}`
 }
 
-function bandLine(stats: CheckStats, stageTarget: StageTarget | null): string | null {
-  if (stats.outOfBand === null || stats.expectedOffPct === null) {
-    const off = offTargetText(stats.offTarget, 'target')
-    return off ? `Average is ${off}.` : null
-  }
-  const inBand = stats.outOfBand === 0 ? `All ${stats.n} in band` : `${stats.outOfBand} of ${stats.n} outside the band`
-  const flag = stats.expectedOffPct > ALERT_OFF_PCT ? ' ⚠️' : ''
-  const off = offTargetText(stats.offTarget, 'middle')
-  return `${inBand} · about ${stats.expectedOffPct}% of slices expected off-band${flag}${off && stageTarget ? ` · average ${off}` : ''}`
+const ROW = 5
+
+/** "🎯 Target: 1.70 mm", or "🎯 Target: 1.50–1.80 mm (mean 1.65)" for a range; yesterday's is labelled. */
+function targetText(input: ReportInput): string {
+  const { stageTarget, target } = input
+  if (!stageTarget || !target) return '🎯 Target: none posted yet'
+  const value =
+    stageTarget.min !== null && stageTarget.max !== null
+      ? `${two(stageTarget.min)}–${two(stageTarget.max)} mm (mean ${two(stageTarget.mean)})`
+      : `${two(stageTarget.mean)} mm`
+  const stale = target.istDate !== input.istDate ? ` · posted ${shortDate(target.istDate)}, none today` : ''
+  return `🎯 Target: ${value}${stale}`
 }
 
-function leftOutLine(leftOut: ReportInput['leftOut']): string | null {
+/** Only with a range: how many slices fell outside it and the share expected off-band. */
+function bandText(stats: CheckStats): string | null {
+  if (stats.outOfBand === null || stats.expectedOffPct === null) return null
+  const inBand = stats.outOfBand === 0 ? `all ${stats.n} inside` : `${stats.outOfBand} of ${stats.n} outside`
+  const flag = stats.expectedOffPct > ALERT_OFF_PCT ? ' ⚠️' : ''
+  return `📏 Band: ${inBand} · about ${stats.expectedOffPct}% expected off-band${flag}`
+}
+
+/** The first photo holding a value (the lowest or the highest reading). */
+function photoOf(readings: ReportInput['readings'], value: number): number | null {
+  return readings.find((reading) => Math.abs(reading.valueMm - value) < 1e-9)?.photo ?? null
+}
+
+function readingsBlock(readings: ReportInput['readings'], stats: CheckStats): string {
+  const rows: string[] = []
+  for (let index = 0; index < readings.length; index += ROW) {
+    rows.push(readings.slice(index, index + ROW).map((reading) => two(reading.valueMm)).join('  '))
+  }
+  const at = (value: number) => {
+    const photo = photoOf(readings, value)
+    return photo === null ? '' : `  (photo ${photo})`
+  }
+  return ['```', ...rows, '', `Low   ${two(stats.min)}${at(stats.min)}`, `High  ${two(stats.max)}${at(stats.max)}`, `SD    ${two(stats.sd)}`, '```'].join('\n')
+}
+
+function skippedText(leftOut: ReportInput['leftOut']): string | null {
   if (!leftOut.length) return null
-  const items = leftOut.map((item) => `photo ${item.photo} (${item.note})`)
-  return `Left out: ${items.join(', ')}`
+  return `⚠️ Photo Id skipped: ${leftOut.map((item) => `${item.photo} (${item.note})`).join(', ')}`
 }
 
 /** The post for the dedicated group. */
 export function reportText(input: ReportInput): string {
-  const head = [`*${STAGE_NAME[input.stage]}*`, istTime(input.at), input.senderName].filter(Boolean).join(' · ')
-  const lines = [head, targetLine(input)]
-  if (input.captionNote) lines.push(input.captionNote)
-  const readings = input.values.map(two).join(' ')
+  const lines = [
+    [`*${STAGE_NAME[input.stage]}*`, input.target?.brands].filter(Boolean).join(' · '),
+    [istTime(input.at), input.senderName].filter(Boolean).join(' · '),
+  ]
+  if (input.captionNote) lines.push(`ℹ️ ${input.captionNote}`)
+  lines.push(targetText(input))
   if (!input.stats) {
+    const count = input.readings.length
     lines.push(
-      input.values.length
-        ? `Only ${input.values.length} photo${input.values.length === 1 ? '' : 's'} could be read (${readings}), so no average or SD.`
-        : 'None of the photos could be read, so no average or SD.',
+      count
+        ? `Only ${count} photo${count === 1 ? '' : 's'} could be read (${input.readings.map((reading) => two(reading.valueMm)).join('  ')}), so no mean or SD.`
+        : 'None of the photos could be read, so no mean or SD.',
     )
   } else {
     const { stats } = input
-    lines.push(`Readings (${stats.n}): ${readings}`)
-    lines.push(`Average *${two(stats.mean)}* · SD *${two(stats.sd)}* · lowest ${two(stats.min)} · highest ${two(stats.max)}`)
-    const band = bandLine(stats, input.stageTarget)
+    lines.push(`📊 Mean: ${two(stats.mean)} mm`)
+    const band = bandText(stats)
     if (band) lines.push(band)
+    lines.push(`Readings (${stats.n})`)
+    lines.push(readingsBlock(input.readings, stats))
   }
-  const leftOut = leftOutLine(input.leftOut)
-  if (leftOut) lines.push(leftOut)
+  const skipped = skippedText(input.leftOut)
+  if (skipped) lines.push(skipped)
   return lines.join('\n')
 }
 
@@ -109,7 +143,7 @@ export function alertText(input: ReportInput & { groupName: string | null }): st
     `About ${stats.expectedOffPct}% of slices are expected outside the band (alert above ${ALERT_OFF_PCT}%).`,
     targetLine(input),
     `Average ${two(stats.mean)}${stats.offTarget !== null && Math.abs(stats.offTarget) >= 0.005 ? ` (${offTargetText(stats.offTarget, 'middle')})` : ''} · SD ${two(stats.sd)}`,
-    `Readings: ${input.values.map(two).join(' ')}`,
+    `Readings: ${input.readings.map((reading) => two(reading.valueMm)).join(' ')}`,
   ]
   const by = [input.senderName ? `Posted by ${input.senderName}` : 'Posted', input.groupName ? `in ${input.groupName}` : null]
   lines.push(`${by.filter(Boolean).join(' ')}.`)

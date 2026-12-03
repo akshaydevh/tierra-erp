@@ -116,11 +116,20 @@ describe('slice-thickness SD from the QC group', () => {
     expect(check.stats).toMatchObject({ n: 10, mean: 1.72, sd: 0.05, expectedOffPct: 5.4 })
 
     const report = [
-      '*RM thickness* · 11:01 AM · Anjali Suresh',
-      "Target 1.5–1.8 mm (middle 1.65) · Let's try",
-      'Readings (10): 1.65 1.74 1.76 1.76 1.71 1.74 1.71 1.71 1.63 1.79',
-      'Average *1.72* · SD *0.05* · lowest 1.63 · highest 1.79',
-      'All 10 in band · about 5.4% of slices expected off-band ⚠️ · average 0.07 above the middle',
+      "*RM Thickness* · Let's try",
+      '11:01 AM · Anjali Suresh',
+      '🎯 Target: 1.50–1.80 mm (mean 1.65)',
+      '📊 Mean: 1.72 mm',
+      '📏 Band: all 10 inside · about 5.4% expected off-band ⚠️',
+      'Readings (10)',
+      '```',
+      '1.65  1.74  1.76  1.76  1.71',
+      '1.74  1.71  1.71  1.63  1.79',
+      '',
+      'Low   1.63  (photo 9)',
+      'High  1.79  (photo 10)',
+      'SD    0.05',
+      '```',
     ].join('\n')
     expect(ctx.sent.find((row) => row.number === REPORT)?.text).toBe(ensureTierraPrefix(report))
     const alert = ctx.sent.find((row) => row.number === ADMIN_PHONE)?.text ?? ''
@@ -138,7 +147,8 @@ describe('slice-thickness SD from the QC group', () => {
     await album(ctx, 10, 'RM Thickness')
     await settle(ctx)
     expect(ctx.sent.map((row) => row.number)).toEqual([REPORT])
-    expect(ctx.sent[0].text).toContain('All 10 in band · about 1.4% of slices expected off-band')
+    expect(ctx.sent[0].text).toContain('📏 Band: all 10 inside · about 1.4% expected off-band')
+    expect(ctx.sent[0].text).not.toContain('⚠️')
   })
 
   it('shows yesterday\'s target labelled without alerting, and ignores an older one', async () => {
@@ -147,14 +157,16 @@ describe('slice-thickness SD from the QC group', () => {
     await album(yesterday, 10, 'RM Thickness')
     await settle(yesterday)
     expect(yesterday.sent.map((row) => row.number)).toEqual([REPORT])
-    expect(yesterday.sent[0].text).toContain("Target 1.5–1.8 mm (middle 1.65) · Let's try · posted 30 Nov, none today")
-    expect(yesterday.sent[0].text).toContain('about 5.4% of slices expected off-band ⚠️')
+    expect(yesterday.sent[0].text).toContain("*RM Thickness* · Let's try")
+    expect(yesterday.sent[0].text).toContain('🎯 Target: 1.50–1.80 mm (mean 1.65) · posted 30 Nov, none today')
+    expect(yesterday.sent[0].text).toContain('about 5.4% expected off-band ⚠️')
 
     const older = await setup()
     await noteThicknessPost(older.deps, post(TARGET_POST, { kind: 'text', at: new Date('2026-11-28T09:00:00+05:30') }))
     await album(older, 10, 'RM Thickness')
     await settle(older)
-    expect(older.sent[0].text).toContain('No target posted yet, so the band is not checked.')
+    expect(older.sent[0].text).toContain('🎯 Target: none posted yet')
+    expect(older.sent[0].text).not.toContain('📏 Band')
   })
 
   it('lets the caption decide when Jev is unsure or fails', async () => {
@@ -179,8 +191,8 @@ describe('slice-thickness SD from the QC group', () => {
     await album(ctx, 10, 'FG thickness')
     await settle(ctx)
     const report = ctx.sent.find((row) => row.number === REPORT)?.text ?? ''
-    expect(report).toContain('*RM thickness*')
-    expect(report).toContain('Caption said FG; the photos look like raw slices (RM), so this is counted as RM.')
+    expect(report).toContain('*RM Thickness*')
+    expect(report).toContain('ℹ️ Caption said FG; the photos look like raw slices (RM), so this is counted as RM.')
   })
 
   it('reads an album posted without a caption when Jev recognises it', async () => {
@@ -188,7 +200,8 @@ describe('slice-thickness SD from the QC group', () => {
     await album(ctx, 10, null)
     await settle(ctx)
     expect([...ctx.thickness.checks.values()][0]).toMatchObject({ status: 'reported', stage: 'fg', stageSource: 'jev', caption: null })
-    expect(ctx.sent[0].text).toContain('No target posted yet, so the band is not checked.')
+    expect(ctx.sent[0].text).toContain('*FG Thickness*\n')
+    expect(ctx.sent[0].text).toContain('🎯 Target: none posted yet')
   })
 
   it('leaves other photos alone: no reading, no post', async () => {
@@ -205,8 +218,9 @@ describe('slice-thickness SD from the QC group', () => {
     await album(ctx, 10, 'RM Thickness')
     await settle(ctx)
     const report = ctx.sent[0].text
-    expect(report).toContain('Readings (8): 1.65 1.76 1.76 1.71 1.74 1.71 1.71 1.79')
-    expect(report).toContain('Left out: photo 2 (not clear), photo 9 (not clear)')
+    expect(report).toContain('Readings (8)\n```\n1.65  1.76  1.76  1.71  1.74\n1.71  1.71  1.79\n')
+    expect(report).toContain('Low   1.65  (photo 1)\nHigh  1.79  (photo 10)')
+    expect(report.endsWith('⚠️ Photo Id skipped: 2 (not clear), 9 (not clear)')).toBe(true)
   })
 
   it('posts a short note when fewer than three photos can be read', async () => {
@@ -214,7 +228,8 @@ describe('slice-thickness SD from the QC group', () => {
     await album(ctx, 5, 'RM Thickness')
     await settle(ctx)
     expect([...ctx.thickness.checks.values()][0]).toMatchObject({ status: 'too_few', stats: null })
-    expect(ctx.sent[0].text).toContain('Only 2 photos could be read (1.65 1.70), so no average or SD.')
+    expect(ctx.sent[0].text).toContain('Only 2 photos could be read (1.65  1.70), so no mean or SD.')
+    expect(ctx.sent[0].text).toContain('⚠️ Photo Id skipped: 2 (not clear), 4 (not clear), 5 (not clear)')
   })
 
   it('ignores groups without the thickness readings process, and needs a report group to post', async () => {

@@ -285,7 +285,7 @@ export async function processBurst(deps: AgentDeps, payload: BurstPayload): Prom
     istDate,
     target: target ? { brands: target.brands, istDate: target.istDate } : null,
     stageTarget,
-    values,
+    readings: readings.filter((reading) => reading.status === 'read').map((reading) => ({ photo: reading.seq, valueMm: reading.valueMm as number })),
     leftOut: readings.filter((reading) => reading.status !== 'read').map((reading) => ({ photo: reading.seq, note: reading.note ?? 'not read' })),
     stats,
     captionNote:
