@@ -436,6 +436,17 @@ export class DrizzleStore implements Store {
     }
   }
 
+  async latestSentMessage(remoteJid: string, purpose: string): Promise<StoredMessage | null> {
+    const m = schema.whatsappMessages
+    const [row] = await this.db
+      .select({ id: m.evolutionMessageId })
+      .from(m)
+      .where(and(eq(m.remoteJid, remoteJid), eq(m.fromMe, true), eq(m.purpose, purpose)))
+      .orderBy(desc(m.createdAt), desc(m.id))
+      .limit(1)
+    return row ? this.findMessage(row.id) : null
+  }
+
   async saveIdentity(lid: string, phone: string): Promise<void> {
     await this.db
       .insert(schema.waIdentities)

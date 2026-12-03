@@ -3,7 +3,7 @@ import type { AgentDeps } from '../agent/deps'
 import { istToday } from '../agent/refs'
 import { ensureTierraPrefix } from '../agent/send'
 import { groupProcesses } from '../domain/group-processes'
-import { briefFigures, briefKey, briefText, peelingLiveToday, type BriefFigures } from '../peeling/brief'
+import { briefFigures, briefKey, briefText, figuresFromKey, peelingLiveToday, type BriefFigures } from '../peeling/brief'
 import { isNotImported } from '../queries/meta'
 import { lastWeighedAt, peelingDay } from '../queries/peeling'
 import { deliveryAddress } from '../whatsapp/parse'
@@ -100,7 +100,9 @@ export async function queuePeelingBriefSends(deps: AgentDeps, state: BriefState)
 export async function sendPeelingBrief(deps: AgentDeps, state: BriefState & { jid: string }): Promise<void> {
   const now = await currentState(deps)
   if (!now || now.key !== state.key) return
-  const body = ensureTierraPrefix(briefText(state.figures, new Date(state.at)))
+  // what changed is told against the brief this group last got (its figures are that message's subject)
+  const last = await deps.store.latestSentMessage(state.jid, PEELING_BRIEF_PURPOSE)
+  const body = ensureTierraPrefix(briefText(state.figures, new Date(state.at), figuresFromKey(last?.subjectId)))
   const sent = await deps.evolution.sendText(deliveryAddress(state.jid), body)
   if (!sent.messageId) return
   await deps.store.claimMessage({
@@ -112,7 +114,8 @@ export async function sendPeelingBrief(deps: AgentDeps, state: BriefState & { ji
     kind: 'text',
     purpose: PEELING_BRIEF_PURPOSE,
     subjectType: PEELING_BRIEF_PURPOSE,
-    subjectId: `${state.figures.date}:${stateId(state.key)}`,
+    // the full figures key, so the next brief can say what changed since this one
+    subjectId: state.key,
     status: 'sent',
   })
 }

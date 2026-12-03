@@ -249,6 +249,11 @@ export class MemoryStore implements Store {
     return true
   }
 
+  async latestSentMessage(remoteJid: string, purpose: string): Promise<StoredMessage | null> {
+    const row = [...this.messages].reverse().find((message) => message.remoteJid === remoteJid && message.fromMe && message.purpose === purpose)
+    return row ? this.findMessage(row.evolutionMessageId) : null
+  }
+
   async findMessage(evolutionMessageId: string): Promise<StoredMessage | null> {
     const row = this.messages.find((message) => message.evolutionMessageId === evolutionMessageId)
     if (!row) return null

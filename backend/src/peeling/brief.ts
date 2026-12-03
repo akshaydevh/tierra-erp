@@ -3,8 +3,10 @@ import { peelingDay, type PeelingCategoryDay, type PeelingDay } from '../queries
 import type { SapSql } from '../sap/db'
 
 // The peeling brief: the day so far at the peeling-shed scale, with the figures the shed used to type into the
-// Administration group (infeed, peel waste, stem, unmatured, and the infeed peeled by men and women). Laid out like the
-// thickness report (2026-12-03): the infeed in bold, then an aligned monospace table with each figure's share of infeed.
+// Administration group (infeed, peel waste, stem, unmatured, and the infeed peeled by men and women). Laid out as JP
+// asked on 2026-12-03: date and time in the head, the infeed in bold, what changed since the group's last brief, then
+// an aligned monospace table. Infeed is the peeled fruit, so peel waste, stem and unmatured are shares of the total
+// weight in (infeed + peel waste + stem + unmatured, "wastage by net weight"); Male / Female are shares of the infeed.
 
 const IST = 'Asia/Kolkata'
 
@@ -51,6 +53,12 @@ export function briefDate(isoDay: string): string {
   )
 }
 
+/** 30/11/26 */
+export function briefShortDate(isoDay: string): string {
+  const [year, month, day] = isoDay.split('-')
+  return `${Number(day)}/${Number(month)}/${year.slice(2)}`
+}
+
 /** 2:00 PM, India time */
 export function briefTime(at: Date): string {
   return new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', hour12: true, timeZone: IST }).format(at)
@@ -60,7 +68,7 @@ export function briefTime(at: Date): string {
 const tenth = (value: number) => Math.round(value * 10) / 10
 
 function share(part: number, whole: number): string {
-  return whole > 0 ? `${(Math.round((tenth(part) / tenth(whole)) * 1000) / 10).toFixed(1)}%` : ''
+  return tenth(whole) > 0 ? `${(Math.round((tenth(part) / tenth(whole)) * 1000) / 10).toFixed(1)}%` : ''
 }
 
 /** Rows of label, kg and share, padded into columns; an empty row is a gap. */
@@ -77,27 +85,64 @@ function table(rows: Array<[string, string, string] | null>): string {
     .join('\n')
 }
 
-/** The brief as posted on WhatsApp (the bot's header is added when it is sent). */
-export function briefText(figures: BriefFigures, at: Date): string {
+/** +20.5 kg / -5.0 kg: a change as the brief prints it; null when it rounds to nothing. */
+function change(now: number | null, before: number | null): string | null {
+  const delta = tenth(tenth(now ?? 0) - tenth(before ?? 0))
+  return delta === 0 ? null : `${delta > 0 ? '+' : '-'}${kg(Math.abs(delta))}`
+}
+
+/** What moved since the group's last brief of the day, one line per figure: "🍌 +20.5 kg peeled · Female". */
+function changeLines(figures: BriefFigures, previous: BriefFigures): string[] {
+  const lines: string[] = []
+  const peeled = change(figures.infeedKg, previous.infeedKg)
+  if (peeled) {
+    const groups: Array<[string, string | null]> = [
+      ['Male', change(figures.maleKg, previous.maleKg)],
+      ['Female', change(figures.femaleKg, previous.femaleKg)],
+    ]
+    const by = groups.filter((entry): entry is [string, string] => entry[1] !== null)
+    // one group peeled all of it: its name is enough; otherwise each group with its share of the change
+    const who = by.length === 1 && by[0][1] === peeled ? by[0][0] : by.map(([name, delta]) => `${name} ${delta}`).join(', ')
+    lines.push(`🍌 ${peeled} peeled${who ? ` · ${who}` : ''}`)
+  }
+  const others: Array<[string, string, number, number]> = [
+    ['🗑️', 'peel waste', figures.wasteKg, previous.wasteKg],
+    ['🌿', 'stem', figures.stemKg, previous.stemKg],
+    ['🌱', 'unmatured', figures.unmaturedKg, previous.unmaturedKg],
+  ]
+  for (const [icon, name, now, before] of others) {
+    const delta = change(now, before)
+    if (delta) lines.push(`${icon} ${delta} ${name}`)
+  }
+  return lines
+}
+
+/**
+ * The brief as posted on WhatsApp (the bot's header is added when it is sent). `previous`: the figures of the
+ * group's last brief that day, for the lines on what changed; none on the first brief or an answer to a question.
+ */
+export function briefText(figures: BriefFigures, at: Date, previous: BriefFigures | null = null): string {
   const infeed = figures.infeedKg
-  const row = (name: string, value: number | null): [string, string, string] =>
+  const totalIn = tenth(infeed) + tenth(figures.wasteKg) + tenth(figures.stemKg) + tenth(figures.unmaturedKg)
+  const loss = (name: string, value: number): [string, string, string] => [name, kg(value), share(value, totalIn)]
+  const peeler = (name: string, value: number | null): [string, string, string] =>
     value === null ? [name, '—', ''] : [name, kg(value), share(value, infeed)]
-  const lines = [
-    `*Peeling Brief* · ${briefDate(figures.date)}`,
-    `🕑 As of ${briefTime(at)}`,
-    `🍌 Infeed: *${kg(infeed)}*`,
+  const lines = [`*Peeling Brief* · ${briefShortDate(figures.date)} ${briefTime(at)}`, '', `Infeed: *${kg(infeed)}*`]
+  const changed = previous && previous.date === figures.date ? changeLines(figures, previous) : []
+  if (changed.length) lines.push('', ...changed)
+  lines.push(
+    '',
     '```',
     table([
-      row('Peel waste', figures.wasteKg),
-      row('Stem', figures.stemKg),
-      row('Unmatured', figures.unmaturedKg),
+      loss('Peel waste', figures.wasteKg),
+      loss('Stem', figures.stemKg),
+      loss('Unmatured', figures.unmaturedKg),
       null,
-      row('Male', figures.maleKg),
-      row('Female', figures.femaleKg),
+      peeler('Male', figures.maleKg),
+      peeler('Female', figures.femaleKg),
     ]),
     '```',
-  ]
-  if (tenth(infeed) > 0) lines.push('_% of infeed_')
+  )
   return lines.join('\n')
 }
 
@@ -174,3 +219,13 @@ export function briefKey(figures: BriefFigures): string {
     .join('|')
 }
 
+/** The figures back from a briefKey (kept as the subject of each brief sent); null for anything else. */
+export function figuresFromKey(key: string | null | undefined): BriefFigures | null {
+  const parts = (key ?? '').split('|')
+  if (parts.length !== 7 || !/^\d{4}-\d{2}-\d{2}$/.test(parts[0])) return null
+  const values = parts.slice(1).map((part) => (part === '-' ? null : Number(part)))
+  if (values.some((value) => value !== null && !Number.isFinite(value))) return null
+  const [infeedKg, wasteKg, stemKg, unmaturedKg, maleKg, femaleKg] = values
+  if (infeedKg === null || wasteKg === null || stemKg === null || unmaturedKg === null) return null
+  return { date: parts[0], infeedKg, wasteKg, stemKg, unmaturedKg, maleKg, femaleKg }
+}

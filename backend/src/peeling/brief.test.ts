@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { PeelingCategoryDay, PeelingDay } from '../queries/peeling'
-import { askedDay, briefFigures, briefKey, briefText, isPeelingQuestion, peelingLiveToday } from './brief'
+import { askedDay, briefFigures, briefKey, briefText, figuresFromKey, isPeelingQuestion, peelingLiveToday, type BriefFigures } from './brief'
 import { groupProcesses, hasProcess } from '../domain/group-processes'
 
 const category = (id: string | null, name: string, infeedKg: number, peelers = 5): PeelingCategoryDay => ({
@@ -14,22 +14,23 @@ const day = (categories: PeelingCategoryDay[]): PeelingDay & { date: string } =>
 })
 
 describe('the peeling brief', () => {
-  it('shows the infeed, then peel waste, stem, unmatured, male and female infeed with their share of it', () => {
+  it('shows the infeed, peel waste, stem and unmatured as shares of the total weight in, and male / female as shares of infeed', () => {
     const figures = briefFigures(day([category('c1', 'Male', 820.5), category('c2', 'Female', 1525.14), category(null, 'Not in a category', 0)]))
     expect(briefText(figures, new Date('2026-11-30T08:30:00Z'))).toBe(
       [
-        '*Peeling Brief* · 30 Nov 2026',
-        '🕑 As of 2:00 PM',
-        '🍌 Infeed: *2,345.6 kg*',
+        '*Peeling Brief* · 30/11/26 2:00 PM',
+        '',
+        'Infeed: *2,345.6 kg*',
+        '',
         '```',
-        'Peel waste  1,234.5 kg  52.6%',
-        'Stem          210.0 kg   9.0%',
-        'Unmatured      12.3 kg   0.5%',
+        // 1,234.5 ÷ (2,345.6 + 1,234.5 + 210.0 + 12.3): wastage by net weight
+        'Peel waste  1,234.5 kg  32.5%',
+        'Stem          210.0 kg   5.5%',
+        'Unmatured      12.3 kg   0.3%',
         '',
         'Male          820.5 kg  35.0%',
         'Female      1,525.1 kg  65.0%',
         '```',
-        '_% of infeed_',
       ].join('\n'),
     )
   })
@@ -47,6 +48,51 @@ describe('the peeling brief', () => {
     const text = briefText(empty, new Date('2026-11-30T03:30:00Z'))
     expect(text).toContain('```\nPeel waste  0.0 kg\nStem        0.0 kg\nUnmatured   0.0 kg\n\nMale        0.0 kg\nFemale           —\n```')
     expect(text).not.toContain('%')
+  })
+
+  // JP's 12:07 PM brief on 2026-12-03
+  const now: BriefFigures = { date: '2026-12-03', infeedKg: 2604.2, wasteKg: 578.2, stemKg: 77.8, unmaturedKg: 0, maleKg: 836.7, femaleKg: 1767.5 }
+  const at = new Date('2026-12-03T12:07:00+05:30')
+
+  it('says what changed since the last brief: the infeed peeled and by whom, and each waste that moved', () => {
+    expect(briefText(now, at, { ...now, infeedKg: 2583.7, wasteKg: 543.3, femaleKg: 1747 })).toBe(
+      [
+        '*Peeling Brief* · 3/12/26 12:07 PM',
+        '',
+        'Infeed: *2,604.2 kg*',
+        '',
+        '🍌 +20.5 kg peeled · Female',
+        '🗑️ +34.9 kg peel waste',
+        '',
+        '```',
+        'Peel waste    578.2 kg  17.7%',
+        'Stem           77.8 kg   2.4%',
+        'Unmatured       0.0 kg   0.0%',
+        '',
+        'Male          836.7 kg  32.1%',
+        'Female      1,767.5 kg  67.9%',
+        '```',
+      ].join('\n'),
+    )
+  })
+
+  it('splits the infeed between male and female when both peeled, and shows a correction as a minus', () => {
+    const text = briefText(now, at, { ...now, infeedKg: 2574.2, maleKg: 826.7, femaleKg: 1747.5, stemKg: 75.6, unmaturedKg: 1 })
+    expect(text).toContain('🍌 +30.0 kg peeled · Male +10.0 kg, Female +20.0 kg\n🌿 +2.2 kg stem\n🌱 -1.0 kg unmatured\n')
+  })
+
+  it('has no change lines on the first brief, against another day, or when nothing it shows moved', () => {
+    for (const previous of [null, { ...now, date: '2026-12-02', infeedKg: 10 }, { ...now, infeedKg: 2604.24 }]) {
+      expect(briefText(now, at, previous)).toContain('Infeed: *2,604.2 kg*\n\n```')
+    }
+  })
+
+  it('reads the figures back from the key each brief is sent with', () => {
+    expect(figuresFromKey(briefKey(now))).toEqual(now)
+    expect(figuresFromKey(briefKey({ ...now, maleKg: null, femaleKg: null }))).toMatchObject({ maleKg: null, femaleKg: null })
+    // briefs sent before the key was kept carry a hash
+    expect(figuresFromKey('2026-12-03:1f3a9c0d2b4e5f60')).toBeNull()
+    expect(figuresFromKey(null)).toBeNull()
   })
 })
 

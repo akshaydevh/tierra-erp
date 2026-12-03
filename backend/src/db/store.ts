@@ -154,6 +154,8 @@ export interface Store {
   /** Inserts a registry row. Returns false when that Evolution id is already stored (dedupe). */
   claimMessage(message: ClaimedMessage): Promise<boolean>
   findMessage(evolutionMessageId: string): Promise<StoredMessage | null>
+  /** The newest message the bot sent in a chat for a purpose (the last peeling brief in a group), or null. */
+  latestSentMessage(remoteJid: string, purpose: string): Promise<StoredMessage | null>
   /** Remembers that a WhatsApp LID (e.g. 12345@lid) belongs to a phone (digits only). */
   saveIdentity(lid: string, phone: string): Promise<void>
   phoneForLid(lid: string): Promise<string | null>
