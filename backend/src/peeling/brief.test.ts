@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { PeelingCategoryDay, PeelingDay } from '../queries/peeling'
-import { askedDay, briefFigures, briefKey, briefText, figuresFromKey, isPeelingQuestion, netWeightShares, peelingLiveToday, type BriefFigures } from './brief'
+import type { PeelingCategoryDay, PeelingDay, PeelingPerson } from '../queries/peeling'
+import { askedDay, briefFigures, briefKey, briefText, dayReportText, figuresFromKey, isPeelingQuestion, netWeightShares, peelingLiveToday, type BriefFigures } from './brief'
 import { groupProcesses, hasProcess } from '../domain/group-processes'
 
 const category = (id: string | null, name: string, infeedKg: number, peelers = 5): PeelingCategoryDay => ({
@@ -168,5 +168,58 @@ describe('group processes', () => {
     expect(hasProcess({ subject: 'Qc Dept Tierra', processes: ['peeling_brief', 'retired_thing'] }, 'peeling_brief')).toBe(true)
     expect(groupProcesses({ subject: 'Qc Dept Tierra', processes: ['retired_thing'] })).toEqual([])
     expect(groupProcesses(null)).toEqual([])
+  })
+})
+
+describe('the daily peeling report', () => {
+  const person = (name: string, infeedKg: number, firstAt: string, categoryId: string | null): PeelingPerson => ({
+    name, cardNo: null, count: 10, firstAt, lastAt: firstAt, categoryId, infeedKg, wasteKg: 0, stemKg: 0, unmaturedKg: 0, otherKg: 0,
+  })
+  const whole = (overrides: Partial<PeelingDay> = {}): PeelingDay & { date: string } => ({
+    ...day([category('c1', 'Male', 820.5, 1), category('c2', 'Female', 1525.14, 2), category(null, 'Not in a category', 0, 0)]),
+    count: 1240,
+    lastWeighedAt: '2026-11-30T12:44:00.000Z',
+    products: [{ product: 'Ripened', kind: 'other', count: 2, kg: 4 }],
+    people: [
+      person('Ravi', 820.5, '2026-11-30T02:35:00.000Z', 'c1'),
+      person('Anitha', 800, '2026-11-30T02:41:00.000Z', 'c2'),
+      person('Mini', 725.14, '2026-11-30T02:50:00.000Z', 'c2'),
+      // the stem bin, weighed first: it opens the day but peels nothing
+      person('Stem', 0, '2026-11-30T02:31:00.000Z', null),
+    ],
+    ...overrides,
+  })
+
+  it('gives the whole day: when weighing ran, the brief\'s table with ripened fruit, and how many peeled', () => {
+    expect(dayReportText(whole())).toBe(
+      [
+        '*Daily Peeling Report* · 30/11/26',
+        'Weighed 8:01 AM – 6:14 PM · 1,240 weighments',
+        '',
+        'Infeed: *2,345.6 kg*',
+        '',
+        '```',
+        'Peel waste  1,234.5 kg  32.5%',
+        'Stem          210.0 kg   5.5%',
+        'Unmatured      12.3 kg   0.3%',
+        // not part of the wastage by net weight
+        'Ripened         4.0 kg',
+        '',
+        'Male          820.5 kg  35.0%',
+        'Female      1,525.1 kg  65.0%',
+        '```',
+        '👥 3 peelers · Male 1 · Female 2',
+      ].join('\n'),
+    )
+  })
+
+  it('says when it is an update, and leaves out what the day did not have', () => {
+    const text = dayReportText(whole({ otherKg: 0, products: [], categories: [] }), true)
+    expect(text.split('\n')[0]).toBe('*Daily Peeling Report* (updated) · 30/11/26')
+    expect(text).not.toMatch(/Ripened|Other/)
+    expect(text).toContain('Male                 —\nFemale               —\n```\n👥 3 peelers')
+    expect(text.endsWith('👥 3 peelers')).toBe(true)
+    // something outside the known kinds that is not ripened fruit is "Other"
+    expect(dayReportText(whole({ products: [{ product: 'Rejected', kind: 'other', count: 1, kg: 4 }] }))).toContain('\nOther           4.0 kg\n')
   })
 })

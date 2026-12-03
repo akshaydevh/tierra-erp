@@ -6,6 +6,7 @@ import type { JobRecord, NewJob } from '../db/types'
 import { sendTaskNotice } from '../tasks/notify'
 import { runOrderJob } from '../workflows/jobs'
 import { peelingBriefTick, runPeelingJob } from '../workflows/peeling-brief'
+import { peelingReportTick, runPeelingReportJob } from '../workflows/peeling-report'
 import { runThicknessJob } from '../thickness/workflow'
 import { sapSyncWatch } from '../workflows/sap-sync'
 import type { ChatKind, IncomingMessage } from '../whatsapp/parse'
@@ -18,7 +19,7 @@ export type WorkerOptions = {
   reapMs?: number
   /** How often the worker looks for a new SAP import to catch up with (TSO links, absorbed receipts). 0: never. */
   sapSyncMs?: number
-  /** How often the worker reads today's peeling figures for a change to post. 0: never. */
+  /** How often the worker reads today's peeling figures for a change to post, and the PC's state for the day's report. 0: never. */
   peelingBriefMs?: number
 }
 
@@ -86,6 +87,7 @@ export async function runJob(deps: AgentDeps, job: JobRecord): Promise<void> {
   }
   if (await runOrderJob(deps, job.kind, job.payload)) return
   if (await runPeelingJob(deps, job.kind, job.payload)) return
+  if (await runPeelingReportJob(deps, job.kind, job.payload)) return
   if (await runThicknessJob(deps, job.kind, job.payload)) return
   throw new Error(`Unknown job kind ${job.kind}`)
 }
@@ -159,6 +161,11 @@ export function startWorker(deps: AgentDeps, options: WorkerOptions = {}): Worke
           // the live peeling brief: a post for every change while peeling is on (workflows/peeling-brief.ts)
           repeat('peeling-brief', options.peelingBriefMs ?? PEELING_BRIEF_CHECK_MS, async () => {
             await peelingBriefTick(deps)
+            return false
+          }),
+          // the daily peeling report, 15 minutes after the weighing PC goes off (workflows/peeling-report.ts)
+          repeat('peeling-report', options.peelingBriefMs ?? PEELING_BRIEF_CHECK_MS, async () => {
+            await peelingReportTick(deps)
             return false
           }),
         ]),

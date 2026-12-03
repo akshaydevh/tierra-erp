@@ -94,16 +94,12 @@ export async function lastWeighedAt(sql: SapSql): Promise<string | null> {
   return timestamp(row?.at)
 }
 
-/** One day at the peeling scale, in India time. Without a date: the latest day that has weighments. */
-export async function peelingDay(sql: SapSql, asked: string | null | undefined): Promise<PeelingDay> {
-  const [range] = await sql`
-    select min(weighed_at)::date as first_day, max(weighed_at)::date as last_day from peeling_weighments`
-  const firstDay = day(range?.first_day)
-  const lastDay = day(range?.last_day)
+/** What the factory reader last said about itself: the weighing PC on or off and since when. Null before it first reports. */
+export async function peelingReader(sql: SapSql): Promise<PeelingReader | null> {
   const [status] = await sql`
     select pc_state, pc_since, last_seen_at, history_done, last_error from peeling_readers
     order by last_seen_at desc limit 1`
-  const reader: PeelingReader | null = status
+  return status
     ? {
         pcState: status.pc_state === 'off' ? 'off' : 'on',
         pcSince: timestamp(status.pc_since),
@@ -112,6 +108,15 @@ export async function peelingDay(sql: SapSql, asked: string | null | undefined):
         lastError: text(status.last_error),
       }
     : null
+}
+
+/** One day at the peeling scale, in India time. Without a date: the latest day that has weighments. */
+export async function peelingDay(sql: SapSql, asked: string | null | undefined): Promise<PeelingDay> {
+  const [range] = await sql`
+    select min(weighed_at)::date as first_day, max(weighed_at)::date as last_day from peeling_weighments`
+  const firstDay = day(range?.first_day)
+  const lastDay = day(range?.last_day)
+  const reader = await peelingReader(sql)
   const date = isIsoDay(asked) ? asked : lastDay
   const empty: PeelingDay = {
     date, firstDay, lastDay, count: 0, ...NO_KG, lastWeighedAt: null,

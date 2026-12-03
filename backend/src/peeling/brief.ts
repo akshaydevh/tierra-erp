@@ -174,6 +174,60 @@ export function briefText(figures: BriefFigures, at: Date, previous: BriefFigure
   return lines.join('\n')
 }
 
+/** "Ripened" when every product outside infeed, peel waste, stem and unmatured is ripened fruit; else "Other". */
+function otherLabel(day: PeelingDay): string {
+  const others = day.products.filter((product) => product.kind === 'other' && product.kg !== 0)
+  return others.length && others.every((product) => /ripen|riph/i.test(product.product)) ? 'Ripened' : 'Other'
+}
+
+function peelersOf(categories: PeelingCategoryDay[], pattern: RegExp): number | null {
+  const matching = categories.filter((category) => category.id && pattern.test(category.name))
+  return matching.length ? matching.reduce((sum, category) => sum + category.peelers, 0) : null
+}
+
+const count = (value: number) => new Intl.NumberFormat('en-IN').format(value)
+
+/**
+ * The day's peeling report, posted once the weighing PC has been off for a while (workflows/peeling-report.ts): the
+ * brief's table for the whole day, with when weighing ran, how many weighments, ripened fruit, and how many peelers.
+ * `updated`: the group already got a report for the day (the PC came back on and more was weighed).
+ */
+export function dayReportText(day: PeelingDay & { date: string }, updated = false): string {
+  const figures = briefFigures(day)
+  const total = totalIn(figures)
+  const loss = (name: string, value: number): [string, string, string] => [name, kg(value), share(value, total)]
+  const peeler = (name: string, value: number | null): [string, string, string] =>
+    value === null ? [name, '—', ''] : [name, kg(value), share(value, figures.infeedKg)]
+  const firstAt = day.people.reduce<string | null>((first, person) => (person.firstAt && (!first || person.firstAt < first) ? person.firstAt : first), null)
+  const hours = firstAt && day.lastWeighedAt ? `${briefTime(new Date(firstAt))} – ${briefTime(new Date(day.lastWeighedAt))}` : null
+  const lines = [
+    `*Daily Peeling Report*${updated ? ' (updated)' : ''} · ${briefShortDate(figures.date)}`,
+    [hours ? `Weighed ${hours}` : null, `${count(day.count)} weighment${day.count === 1 ? '' : 's'}`].filter(Boolean).join(' · '),
+    '',
+    `Infeed: *${kg(figures.infeedKg)}*`,
+    '',
+    '```',
+    table([
+      loss('Peel waste', figures.wasteKg),
+      loss('Stem', figures.stemKg),
+      loss('Unmatured', figures.unmaturedKg),
+      // not part of the wastage by net weight: its weight alone
+      ...(tenth(day.otherKg) !== 0 ? [[otherLabel(day), kg(day.otherKg), ''] as [string, string, string]] : []),
+      null,
+      peeler('Male', figures.maleKg),
+      peeler('Female', figures.femaleKg),
+    ]),
+    '```',
+  ]
+  const peelers = day.people.filter((person) => person.infeedKg > 0).length
+  if (peelers) {
+    const split = [['Male', peelersOf(day.categories, MALE)], ['Female', peelersOf(day.categories, FEMALE)]] as const
+    const by = split.filter(([, value]) => value !== null).map(([name, value]) => `${name} ${value}`)
+    lines.push(`👥 ${peelers} peeler${peelers === 1 ? '' : 's'}${by.length ? ` · ${by.join(' · ')}` : ''}`)
+  }
+  return lines.join('\n')
+}
+
 /**
  * The brief for one day. Today (or no date): the day so far, timed now. Another day: the whole day, timed at its last
  * weighment. Null when nothing was weighed that day; `lastDay` then says when peeling last ran.
