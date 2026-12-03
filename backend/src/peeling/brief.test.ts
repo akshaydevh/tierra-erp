@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { PeelingCategoryDay, PeelingDay, PeelingPerson } from '../queries/peeling'
-import { askedDay, briefFigures, briefKey, briefText, dayReportText, figuresFromKey, isPeelingQuestion, netWeightShares, peelingLiveToday, type BriefFigures } from './brief'
+import { askedDay, briefFigures, briefKey, briefText, dayReportText, isPeelingDone, isPeelingQuestion, netWeightShares, peelingLiveToday, type BriefFigures } from './brief'
 import { groupProcesses, hasProcess } from '../domain/group-processes'
 
 const category = (id: string | null, name: string, infeedKg: number, peelers = 5): PeelingCategoryDay => ({
@@ -14,22 +14,22 @@ const day = (categories: PeelingCategoryDay[]): PeelingDay & { date: string } =>
 })
 
 describe('the peeling brief', () => {
-  it('shows the infeed, peel waste, stem and unmatured as shares of the total weight in, and male / female as shares of infeed', () => {
+  it('shows the infeed, peel waste, stem, unmatured and the male / female infeed in kg, with no percentages', () => {
     const figures = briefFigures(day([category('c1', 'Male', 820.5), category('c2', 'Female', 1525.14), category(null, 'Not in a category', 0)]))
     expect(briefText(figures, new Date('2026-11-30T08:30:00Z'))).toBe(
       [
         '*Peeling Brief* · 30/11/26 2:00 PM',
         '',
-        'Infeed: *2,345.6 kg*',
+        '🍌 Infeed: *2,345.6 kg*',
         '',
         '```',
-        // 1,234.5 ÷ (2,345.6 + 1,234.5 + 210.0 + 12.3): wastage by net weight
-        'Peel waste  1,234.5 kg  32.5%',
-        'Stem          210.0 kg   5.5%',
-        'Unmatured      12.3 kg   0.3%',
+        // each row's emoji goes in front, so the labels and weights still line up
+        '🗑️ Peel waste  1,234.5 kg',
+        '🌿 Stem          210.0 kg',
+        '🌱 Unmatured      12.3 kg',
         '',
-        'Male          820.5 kg  35.0%',
-        'Female      1,525.1 kg  65.0%',
+        '👨 Male          820.5 kg',
+        '👩 Female      1,525.1 kg',
         '```',
       ].join('\n'),
     )
@@ -40,13 +40,13 @@ describe('the peeling brief', () => {
     // "Female" is not read as "Male", and a category with no infeed yet still shows 0 kg
     expect(briefFigures(day([category('b', 'Female', 0)]))).toMatchObject({ maleKg: null, femaleKg: 0 })
     expect(briefFigures(day([category('a', 'Shift A', 900)]))).toMatchObject({ maleKg: null, femaleKg: null })
-    expect(briefText(briefFigures(day([])), new Date('2026-11-30T03:30:00Z'))).toContain('Male                 —\nFemale               —\n```')
+    expect(briefText(briefFigures(day([])), new Date('2026-11-30T03:30:00Z'))).toContain('👨 Male                 —\n👩 Female               —\n```')
   })
 
-  it('leaves out the shares when nothing has gone in yet', () => {
+  it('shows 0.0 kg before anything has gone in', () => {
     const empty = { date: '2026-11-30', infeedKg: 0, wasteKg: 0, stemKg: 0, unmaturedKg: 0, maleKg: 0, femaleKg: null }
     const text = briefText(empty, new Date('2026-11-30T03:30:00Z'))
-    expect(text).toContain('```\nPeel waste  0.0 kg\nStem        0.0 kg\nUnmatured   0.0 kg\n\nMale        0.0 kg\nFemale           —\n```')
+    expect(text).toContain('```\n🗑️ Peel waste  0.0 kg\n🌿 Stem        0.0 kg\n🌱 Unmatured   0.0 kg\n\n👨 Male        0.0 kg\n👩 Female           —\n```')
     expect(text).not.toContain('%')
   })
 
@@ -54,51 +54,60 @@ describe('the peeling brief', () => {
   const now: BriefFigures = { date: '2026-12-03', infeedKg: 2604.2, wasteKg: 578.2, stemKg: 77.8, unmaturedKg: 0, maleKg: 836.7, femaleKg: 1767.5 }
   const at = new Date('2026-12-03T12:07:00+05:30')
 
-  it('says what changed since the last brief: the infeed peeled and by whom, and each waste that moved', () => {
-    expect(briefText(now, at, { ...now, infeedKg: 2583.7, wasteKg: 543.3, femaleKg: 1747 })).toBe(
+  it('says nothing about what changed since the last brief', () => {
+    expect(briefText(now, at)).toBe(
       [
         '*Peeling Brief* · 3/12/26 12:07 PM',
         '',
-        'Infeed: *2,604.2 kg*',
-        '',
-        '🍌 +20.5 kg peeled · Female',
-        '🗑️ +34.9 kg peel waste',
+        '🍌 Infeed: *2,604.2 kg*',
         '',
         '```',
-        'Peel waste    578.2 kg  17.7%',
-        'Stem           77.8 kg   2.4%',
-        'Unmatured       0.0 kg   0.0%',
+        '🗑️ Peel waste    578.2 kg',
+        '🌿 Stem           77.8 kg',
+        '🌱 Unmatured       0.0 kg',
         '',
-        'Male          836.7 kg  32.1%',
-        'Female      1,767.5 kg  67.9%',
+        '👨 Male          836.7 kg',
+        '👩 Female      1,767.5 kg',
         '```',
       ].join('\n'),
     )
   })
 
-  it('splits the infeed between male and female when both peeled, and shows a correction as a minus', () => {
-    const text = briefText(now, at, { ...now, infeedKg: 2574.2, maleKg: 826.7, femaleKg: 1747.5, stemKg: 75.6, unmaturedKg: 1 })
-    expect(text).toContain('🍌 +30.0 kg peeled · Male +10.0 kg, Female +20.0 kg\n🌿 +2.2 kg stem\n🌱 -1.0 kg unmatured\n')
-  })
-
-  it('has no change lines on the first brief, against another day, or when nothing it shows moved', () => {
-    for (const previous of [null, { ...now, date: '2026-12-02', infeedKg: 10 }, { ...now, infeedKg: 2604.24 }]) {
-      expect(briefText(now, at, previous)).toContain('Infeed: *2,604.2 kg*\n\n```')
-    }
-  })
-
-  it('gives the agent the same wastage by net weight the brief prints', () => {
+  it('works out the wastage by net weight the agent and the daily report give', () => {
     expect(netWeightShares(now)).toEqual({ totalInKg: 3260.2, peelWastePct: 17.7, stemPct: 2.4, unmaturedPct: 0 })
-    expect(briefText(now, at)).toContain('Peel waste    578.2 kg  17.7%\nStem           77.8 kg   2.4%')
     expect(netWeightShares({ infeedKg: 0, wasteKg: 0, stemKg: 0, unmaturedKg: 0 })).toBeNull()
   })
+})
 
-  it('reads the figures back from the key each brief is sent with', () => {
-    expect(figuresFromKey(briefKey(now))).toEqual(now)
-    expect(figuresFromKey(briefKey({ ...now, maleKg: null, femaleKg: null }))).toMatchObject({ maleKg: null, femaleKg: null })
-    // briefs sent before the key was kept carry a hash
-    expect(figuresFromKey('2026-12-03:1f3a9c0d2b4e5f60')).toBeNull()
-    expect(figuresFromKey(null)).toBeNull()
+describe('peeling said done', () => {
+  it.each([
+    'Peeling completed',
+    'peeling complete',
+    'Today peeling finished',
+    'Peeling over ✅',
+    'PEELING COMPLETED 3/12/26',
+    'Tierra Bot, peeling done for today',
+    'Peeling completed\nCleaning pending',
+    'Peeling completed. Any update on dispatch?',
+  ])('"%s" says the day\'s peeling is done', (text) => {
+    expect(isPeelingDone(text)).toBe(true)
+    expect(isPeelingQuestion(text)).toBe(false)
+  })
+
+  it.each([
+    'peeling completed?',
+    'is peeling over',
+    'when will peeling finish',
+    'peeling not completed',
+    'peeling not yet finished',
+    "peeling isn't done",
+    // a lot of fruit used up (the shed's "<date> finished"), not the day's peeling
+    '18/10/25 finished',
+    'vehicle 2 finished',
+    'Peel waste - 1772 finished',
+    '',
+  ])('"%s" does not', (text) => {
+    expect(isPeelingDone(text)).toBe(false)
   })
 })
 
@@ -194,19 +203,21 @@ describe('the daily peeling report', () => {
     expect(dayReportText(whole())).toBe(
       [
         '*Daily Peeling Report* · 30/11/26',
-        'Weighed 8:01 AM – 6:14 PM · 1,240 weighments',
+        '🕒 Weighed 8:01 AM – 6:14 PM · 1,240 weighments',
         '',
-        'Infeed: *2,345.6 kg*',
+        '🍌 Infeed: *2,345.6 kg*',
         '',
         '```',
-        'Peel waste  1,234.5 kg  32.5%',
-        'Stem          210.0 kg   5.5%',
-        'Unmatured      12.3 kg   0.3%',
+        // 1,234.5 ÷ (2,345.6 + 1,234.5 + 210.0 + 12.3): wastage by net weight
+        '🗑️ Peel waste  1,234.5 kg  32.5%',
+        '🌿 Stem          210.0 kg   5.5%',
+        '🌱 Unmatured      12.3 kg   0.3%',
         // not part of the wastage by net weight
-        'Ripened         4.0 kg',
+        '🍂 Ripened         4.0 kg',
         '',
-        'Male          820.5 kg  35.0%',
-        'Female      1,525.1 kg  65.0%',
+        // shares of the infeed
+        '👨 Male          820.5 kg  35.0%',
+        '👩 Female      1,525.1 kg  65.0%',
         '```',
         '👥 3 peelers · Male 1 · Female 2',
       ].join('\n'),
@@ -217,9 +228,9 @@ describe('the daily peeling report', () => {
     const text = dayReportText(whole({ otherKg: 0, products: [], categories: [] }), true)
     expect(text.split('\n')[0]).toBe('*Daily Peeling Report* (updated) · 30/11/26')
     expect(text).not.toMatch(/Ripened|Other/)
-    expect(text).toContain('Male                 —\nFemale               —\n```\n👥 3 peelers')
+    expect(text).toContain('👨 Male                 —\n👩 Female               —\n```\n👥 3 peelers')
     expect(text.endsWith('👥 3 peelers')).toBe(true)
     // something outside the known kinds that is not ripened fruit is "Other"
-    expect(dayReportText(whole({ products: [{ product: 'Rejected', kind: 'other', count: 1, kg: 4 }] }))).toContain('\nOther           4.0 kg\n')
+    expect(dayReportText(whole({ products: [{ product: 'Rejected', kind: 'other', count: 1, kg: 4 }] }))).toContain('\n🍂 Other           4.0 kg\n')
   })
 })

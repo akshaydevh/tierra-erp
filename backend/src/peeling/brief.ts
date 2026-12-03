@@ -4,9 +4,10 @@ import type { SapSql } from '../sap/db'
 
 // The peeling brief: the day so far at the peeling-shed scale, with the figures the shed used to type into the
 // Administration group (infeed, peel waste, stem, unmatured, and the infeed peeled by men and women). Laid out as JP
-// asked on 2026-12-03: date and time in the head, the infeed in bold, what changed since the group's last brief, then
-// an aligned monospace table. Infeed is the peeled fruit, so peel waste, stem and unmatured are shares of the total
-// weight in (infeed + peel waste + stem + unmatured, "wastage by net weight"); Male / Female are shares of the infeed.
+// asked on 2026-12-03: date and time in the head, the infeed in bold (🍌), then the weights in an aligned monospace
+// table, each row with its emoji: no percentages, and nothing on what changed since the last brief. Infeed is the peeled fruit;
+// the daily report (dayReportText) adds peel waste, stem and unmatured as shares of the total weight in (infeed + peel
+// waste + stem + unmatured, "wastage by net weight") and Male / Female as shares of the infeed.
 
 const IST = 'Asia/Kolkata'
 
@@ -99,79 +100,47 @@ export function netWeightShares(figures: Weighed): { totalInKg: number; peelWast
   }
 }
 
-/** Rows of label, kg and share, padded into columns; an empty row is a gap. */
-function table(rows: Array<[string, string, string] | null>): string {
-  const filled = rows.filter((row): row is [string, string, string] => row !== null)
+/** A table row: its emoji, label, weight and share (empty for none). */
+type Row = [icon: string, label: string, weight: string, share: string]
+
+/**
+ * Rows padded into columns, for a monospace block; an empty row is a gap. Every row starts with one emoji, put in front
+ * after the padding (an emoji is one character on screen but two or three in a string), so the columns still line up.
+ */
+function table(rows: Array<Row | null>): string {
+  const filled = rows.filter((row): row is Row => row !== null)
   const width = (column: number) => Math.max(...filled.map((row) => row[column].length))
-  const [label, weight, pct] = [width(0), width(1), width(2)]
+  const [label, weight, pct] = [width(1), width(2), width(3)]
   return rows
     .map((row) => {
       if (!row) return ''
-      const line = `${row[0].padEnd(label)}  ${row[1].padStart(weight)}`
-      return row[2] ? `${line}  ${row[2].padStart(pct)}` : line.trimEnd()
+      const line = `${row[0]} ${row[1].padEnd(label)}  ${row[2].padStart(weight)}`
+      return row[3] ? `${line}  ${row[3].padStart(pct)}` : line.trimEnd()
     })
     .join('\n')
 }
 
-/** +20.5 kg / -5.0 kg: a change as the brief prints it; null when it rounds to nothing. */
-function change(now: number | null, before: number | null): string | null {
-  const delta = tenth(tenth(now ?? 0) - tenth(before ?? 0))
-  return delta === 0 ? null : `${delta > 0 ? '+' : '-'}${kg(Math.abs(delta))}`
-}
+const ICON = { waste: '🗑️', stem: '🌿', unmatured: '🌱', other: '🍂', male: '👨', female: '👩' } as const
 
-/** What moved since the group's last brief of the day, one line per figure: "🍌 +20.5 kg peeled · Female". */
-function changeLines(figures: BriefFigures, previous: BriefFigures): string[] {
-  const lines: string[] = []
-  const peeled = change(figures.infeedKg, previous.infeedKg)
-  if (peeled) {
-    const groups: Array<[string, string | null]> = [
-      ['Male', change(figures.maleKg, previous.maleKg)],
-      ['Female', change(figures.femaleKg, previous.femaleKg)],
-    ]
-    const by = groups.filter((entry): entry is [string, string] => entry[1] !== null)
-    // one group peeled all of it: its name is enough; otherwise each group with its share of the change
-    const who = by.length === 1 && by[0][1] === peeled ? by[0][0] : by.map(([name, delta]) => `${name} ${delta}`).join(', ')
-    lines.push(`🍌 ${peeled} peeled${who ? ` · ${who}` : ''}`)
-  }
-  const others: Array<[string, string, number, number]> = [
-    ['🗑️', 'peel waste', figures.wasteKg, previous.wasteKg],
-    ['🌿', 'stem', figures.stemKg, previous.stemKg],
-    ['🌱', 'unmatured', figures.unmaturedKg, previous.unmaturedKg],
-  ]
-  for (const [icon, name, now, before] of others) {
-    const delta = change(now, before)
-    if (delta) lines.push(`${icon} ${delta} ${name}`)
-  }
-  return lines
-}
-
-/**
- * The brief as posted on WhatsApp (the bot's header is added when it is sent). `previous`: the figures of the
- * group's last brief that day, for the lines on what changed; none on the first brief or an answer to a question.
- */
-export function briefText(figures: BriefFigures, at: Date, previous: BriefFigures | null = null): string {
-  const infeed = figures.infeedKg
-  const total = totalIn(figures)
-  const loss = (name: string, value: number): [string, string, string] => [name, kg(value), share(value, total)]
-  const peeler = (name: string, value: number | null): [string, string, string] =>
-    value === null ? [name, '—', ''] : [name, kg(value), share(value, infeed)]
-  const lines = [`*Peeling Brief* · ${briefShortDate(figures.date)} ${briefTime(at)}`, '', `Infeed: *${kg(infeed)}*`]
-  const changed = previous && previous.date === figures.date ? changeLines(figures, previous) : []
-  if (changed.length) lines.push('', ...changed)
-  lines.push(
+/** The brief as posted on WhatsApp (the bot's header is added when it is sent). */
+export function briefText(figures: BriefFigures, at: Date): string {
+  const row = (icon: string, name: string, value: number | null): Row => [icon, name, value === null ? '—' : kg(value), '']
+  return [
+    `*Peeling Brief* · ${briefShortDate(figures.date)} ${briefTime(at)}`,
+    '',
+    `🍌 Infeed: *${kg(figures.infeedKg)}*`,
     '',
     '```',
     table([
-      loss('Peel waste', figures.wasteKg),
-      loss('Stem', figures.stemKg),
-      loss('Unmatured', figures.unmaturedKg),
+      row(ICON.waste, 'Peel waste', figures.wasteKg),
+      row(ICON.stem, 'Stem', figures.stemKg),
+      row(ICON.unmatured, 'Unmatured', figures.unmaturedKg),
       null,
-      peeler('Male', figures.maleKg),
-      peeler('Female', figures.femaleKg),
+      row(ICON.male, 'Male', figures.maleKg),
+      row(ICON.female, 'Female', figures.femaleKg),
     ]),
     '```',
-  )
-  return lines.join('\n')
+  ].join('\n')
 }
 
 /** "Ripened" when every product outside infeed, peel waste, stem and unmatured is ripened fruit; else "Other". */
@@ -195,27 +164,27 @@ const count = (value: number) => new Intl.NumberFormat('en-IN').format(value)
 export function dayReportText(day: PeelingDay & { date: string }, updated = false): string {
   const figures = briefFigures(day)
   const total = totalIn(figures)
-  const loss = (name: string, value: number): [string, string, string] => [name, kg(value), share(value, total)]
-  const peeler = (name: string, value: number | null): [string, string, string] =>
-    value === null ? [name, '—', ''] : [name, kg(value), share(value, figures.infeedKg)]
+  const loss = (icon: string, name: string, value: number): Row => [icon, name, kg(value), share(value, total)]
+  const peeler = (icon: string, name: string, value: number | null): Row =>
+    value === null ? [icon, name, '—', ''] : [icon, name, kg(value), share(value, figures.infeedKg)]
   const firstAt = day.people.reduce<string | null>((first, person) => (person.firstAt && (!first || person.firstAt < first) ? person.firstAt : first), null)
   const hours = firstAt && day.lastWeighedAt ? `${briefTime(new Date(firstAt))} – ${briefTime(new Date(day.lastWeighedAt))}` : null
   const lines = [
     `*Daily Peeling Report*${updated ? ' (updated)' : ''} · ${briefShortDate(figures.date)}`,
-    [hours ? `Weighed ${hours}` : null, `${count(day.count)} weighment${day.count === 1 ? '' : 's'}`].filter(Boolean).join(' · '),
+    [hours ? `🕒 Weighed ${hours}` : null, `${count(day.count)} weighment${day.count === 1 ? '' : 's'}`].filter(Boolean).join(' · '),
     '',
-    `Infeed: *${kg(figures.infeedKg)}*`,
+    `🍌 Infeed: *${kg(figures.infeedKg)}*`,
     '',
     '```',
     table([
-      loss('Peel waste', figures.wasteKg),
-      loss('Stem', figures.stemKg),
-      loss('Unmatured', figures.unmaturedKg),
+      loss(ICON.waste, 'Peel waste', figures.wasteKg),
+      loss(ICON.stem, 'Stem', figures.stemKg),
+      loss(ICON.unmatured, 'Unmatured', figures.unmaturedKg),
       // not part of the wastage by net weight: its weight alone
-      ...(tenth(day.otherKg) !== 0 ? [[otherLabel(day), kg(day.otherKg), ''] as [string, string, string]] : []),
+      ...(tenth(day.otherKg) !== 0 ? [[ICON.other, otherLabel(day), kg(day.otherKg), ''] as Row] : []),
       null,
-      peeler('Male', figures.maleKg),
-      peeler('Female', figures.femaleKg),
+      peeler(ICON.male, 'Male', figures.maleKg),
+      peeler(ICON.female, 'Female', figures.femaleKg),
     ]),
     '```',
   ]
@@ -246,6 +215,26 @@ export async function peelingBrief(
   return { text: briefText(figures, at), figures, day }
 }
 
+/** "Peeling completed", "today peeling finished", "Peeling over ✅", "peeling done for today". */
+const PEELING_DONE = /\bpeeling\b[^?]{0,40}?\b(complet\w*|finish\w*|over|done|closed|ended|stopped)\b/i
+/** "peeling not completed", "peeling not yet finished", "peeling still not over": the opposite. */
+const NOT_DONE = /\b(not|yet|nt|still)\b|n't\b/i
+/** A line asking, not telling: "peeling completed?", "is peeling over", "when will peeling finish". */
+const ASKING = /\?|^\s*(is|has|have|did|was|when|will|whether|any|can|could)\b/i
+
+/**
+ * Someone in a peeling group saying the day's peeling is done ("Peeling completed"), on a line of its own or in a longer
+ * message: the daily report goes out then (workflows/peeling-report.ts). Not a lot of fruit being used up ("18/10/25
+ * finished", which names no peeling), not a question, not "peeling not completed".
+ */
+export function isPeelingDone(text: string | null | undefined): boolean {
+  return (text ?? '').split(/\n|(?<=[.!])\s/).some((line) => {
+    const words = line.replace(ADDRESS, ' ').replace(/\s+/g, ' ').trim()
+    const found = PEELING_DONE.exec(words)
+    return Boolean(found) && !NOT_DONE.test(found![0]) && !ASKING.test(words)
+  })
+}
+
 const PEELING_WORDS = /\b(peel(ing|ed)?|in ?feed|peel ?wa?ste?|stems?|un ?-?m[ae]t[ue]?u?red|immature)\b/i
 /** A figure being reported ("Infeed - 2586.078", "Stem: 310"), not asked for. */
 const REPORTED = /\b(in ?feed|peel ?wa?ste?|stems?|ripen\w*|riph\w*|un ?-?m[ae]t[ue]?u?red|total)\s*[-:=]\s*\d/i
@@ -259,7 +248,7 @@ const ADDRESS = /(@\S+|\b(hey|hi|hello)\b|\btierra\s+bot\b|\btierra\b)/gi
  */
 export function isPeelingQuestion(text: string | null | undefined): boolean {
   const words = (text ?? '').replace(ADDRESS, ' ').replace(/[,!.]+/g, ' ').replace(/\s+/g, ' ').trim()
-  if (!words || !PEELING_WORDS.test(words) || REPORTED.test(words)) return false
+  if (!words || !PEELING_WORDS.test(words) || REPORTED.test(words) || isPeelingDone(text)) return false
   return words.includes('?') || ASKS.test(words) || words.split(' ').length <= 4
 }
 
@@ -299,15 +288,4 @@ export function briefKey(figures: BriefFigures): string {
   return [figures.date, figures.infeedKg, figures.wasteKg, figures.stemKg, figures.unmaturedKg, figures.maleKg, figures.femaleKg]
     .map((value) => (typeof value === 'string' ? value : shown(value)))
     .join('|')
-}
-
-/** The figures back from a briefKey (kept as the subject of each brief sent); null for anything else. */
-export function figuresFromKey(key: string | null | undefined): BriefFigures | null {
-  const parts = (key ?? '').split('|')
-  if (parts.length !== 7 || !/^\d{4}-\d{2}-\d{2}$/.test(parts[0])) return null
-  const values = parts.slice(1).map((part) => (part === '-' ? null : Number(part)))
-  if (values.some((value) => value !== null && !Number.isFinite(value))) return null
-  const [infeedKg, wasteKg, stemKg, unmaturedKg, maleKg, femaleKg] = values
-  if (infeedKg === null || wasteKg === null || stemKg === null || unmaturedKg === null) return null
-  return { date: parts[0], infeedKg, wasteKg, stemKg, unmaturedKg, maleKg, femaleKg }
 }

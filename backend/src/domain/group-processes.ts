@@ -7,7 +7,7 @@ export const GROUP_PROCESSES = [
   {
     id: 'peeling_brief',
     label: 'Peeling brief',
-    description: 'While peeling is on, Tierra Bot posts the day so far each time the figures change: infeed, peel waste, stem, unmatured, and the infeed peeled by male and female peelers (kg). 15 minutes after the weighing PC is switched off, it posts the day\'s peeling report. Anyone in the group can ask for peeling figures by naming Tierra Bot.',
+    description: 'While peeling is on, Tierra Bot posts the day so far each time the figures change: infeed, peel waste, stem, unmatured, and the infeed peeled by male and female peelers (kg). When someone here says peeling is completed, and 15 minutes after the weighing PC is switched off, it posts the day\'s peeling report. Anyone in the group can ask for peeling figures by naming Tierra Bot.',
   },
   {
     id: 'agent',

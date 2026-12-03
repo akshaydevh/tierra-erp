@@ -116,31 +116,13 @@ describe('the live peeling brief', () => {
     expect(queued.slice(1)).toEqual([expect.objectContaining({ kind: JOB_PEELING_BRIEF_SEND, payload: { ...state, jid: ADMIN }, maxAttempts: 3 })])
     await sendPeelingBrief(deps, { ...state, jid: ADMIN })
     expect(sent).toHaveLength(1)
-    expect(sent[0]!.text).toContain('*Peeling Brief* · 30/11/26 8:19 AM\n\nInfeed: *100.0 kg*\n\n```')
-    expect(sent[0]!.text).toMatch(/\nFemale +100\.0 kg  100\.0%\n/)
-    expect(sent[0]!.text).not.toContain('🍌')
-    // the figures ride along as the subject, for the next brief's "what changed"
+    expect(sent[0]!.text).toContain('*Peeling Brief* · 30/11/26 8:19 AM\n\n🍌 Infeed: *100.0 kg*\n\n```')
+    expect(sent[0]!.text).toMatch(/\n👩 Female +100\.0 kg\n/)
+    // the figures as printed ride along as the subject
     expect(await store.findMessage('out-1')).toMatchObject({ purpose: 'peeling_brief', subjectId: state.key })
     scale.infeedKg = 180
     await sendPeelingBrief(deps, { ...state, jid: ADMIN })
     expect(sent).toHaveLength(1)
-  })
-
-  it('tells each group what changed since the brief it last got', async () => {
-    const { deps, queued, sent } = setup()
-    await peelingBriefTick(deps)
-    const first = queued[0]!.payload as Parameters<typeof queuePeelingBriefSends>[1]
-    await sendPeelingBrief(deps, { ...first, jid: ADMIN })
-    scale.infeedKg = 135.5
-    await peelingBriefTick(deps)
-    const second = queued[1]!.payload as Parameters<typeof queuePeelingBriefSends>[1]
-    await sendPeelingBrief(deps, { ...second, jid: ADMIN })
-    await sendPeelingBrief(deps, { ...second, jid: QC })
-    expect(sent[1]!.text).toContain('Infeed: *135.5 kg*\n\n🍌 +35.5 kg peeled · Female\n\n```')
-    // peel waste, stem and unmatured did not move, so they get no line
-    expect(sent[1]!.text).not.toMatch(/🗑️|🌿|🌱/)
-    // Qc Dept never got the first brief: nothing to compare with
-    expect(sent[2]!.text).not.toContain('🍌')
   })
 })
 

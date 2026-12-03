@@ -4,7 +4,8 @@ import { MemoryStore } from '../db/memory'
 import type { NewJob } from '../db/types'
 import type { PeelingDay, PeelingReader } from '../queries/peeling'
 import type { EvolutionClient } from '../whatsapp/evolution'
-import { JOB_PEELING_REPORT, JOB_PEELING_REPORT_SEND, peelingReportTick, runPeelingReportJob } from './peeling-report'
+import type { IncomingMessage } from '../whatsapp/parse'
+import { DONE_WAIT_MS, JOB_PEELING_DONE, JOB_PEELING_REPORT, JOB_PEELING_REPORT_SEND, notePeelingDone, peelingReportTick, runPeelingReportJob } from './peeling-report'
 
 /** The factory reader and the peeling scale as these tests set them. */
 const plant = vi.hoisted(() => ({
@@ -39,7 +40,15 @@ beforeEach(() => {
 const ADMIN = '120363000000001@g.us'
 const QC = '120363000000002@g.us'
 
-function setup() {
+function groupMessage(text: string, remoteJid = ADMIN, extra: Partial<IncomingMessage> = {}): IncomingMessage {
+  return {
+    id: `m-${text}`, remoteJid, fromMe: false, text, quotedText: null, quotedId: null, quotedParticipant: null, mentionedJids: [],
+    participantJid: '919800000001@s.whatsapp.net', participantAltJid: null, aliasJid: null, control: false, kind: 'text',
+    reaction: null, pdf: null, raw: null, embeddedBase64: null, ...extra,
+  } as IncomingMessage
+}
+
+function setup(botMode: 'personal' | 'dedicated' = 'dedicated') {
   const store = new MemoryStore('hash')
   const queued: NewJob[] = []
   const sent: Array<{ number: string; text: string }> = []
@@ -60,7 +69,7 @@ function setup() {
       queued.push(job)
       return true
     },
-    botMode: 'personal',
+    botMode,
     now: () => now,
   } as unknown as AgentDeps
   /** Runs every queued job not yet run, as the worker would. */
@@ -117,7 +126,7 @@ describe('the daily peeling report', () => {
     await work()
     expect(queued.map((job) => job.kind)).toEqual([JOB_PEELING_REPORT, JOB_PEELING_REPORT_SEND])
     expect(sent.map((message) => message.number)).toEqual([ADMIN])
-    expect(sent[0]!.text).toContain('*Daily Peeling Report* · 3/12/26\nWeighed 8:02 AM – 6:14 PM · 900 weighments\n\nInfeed: *2,604.2 kg*')
+    expect(sent[0]!.text).toContain('*Daily Peeling Report* · 3/12/26\n🕒 Weighed 8:02 AM – 6:14 PM · 900 weighments\n\n🍌 Infeed: *2,604.2 kg*')
     expect(sent[0]!.text).toContain('👥 1 peeler')
     expect(await store.findMessage('out-1')).toMatchObject({ purpose: 'peeling_report', subjectId: '2026-12-03|2604.2|578.2|77.8|0.0|-|-' })
 
@@ -129,10 +138,58 @@ describe('the daily peeling report', () => {
     expect(await peelingReportTick(deps)).toBe(true)
     await work()
     expect(sent).toHaveLength(2)
-    expect(sent[1]!.text).toContain('*Daily Peeling Report* (updated) · 3/12/26\nWeighed 8:02 AM – 7:02 PM')
+    expect(sent[1]!.text).toContain('*Daily Peeling Report* (updated) · 3/12/26\n🕒 Weighed 8:02 AM – 7:02 PM')
 
     // a send retried after it went through posts nothing new
     await runPeelingReportJob(deps, JOB_PEELING_REPORT_SEND, { ...(queued.at(-1)!.payload as object), jid: ADMIN })
     expect(sent).toHaveLength(2)
+  })
+
+  it('goes 3 minutes after someone in a peeling-brief group says peeling is completed, without naming the bot', async () => {
+    const { deps, store, queued, sent, work, at } = setup()
+    plant.pc = 'on'
+    at('2026-12-03T18:16:00+05:30')
+    await notePeelingDone(deps, groupMessage('Peeling completed'))
+    expect(queued).toEqual([
+      expect.objectContaining({ kind: JOB_PEELING_DONE, runAfter: new Date(new Date('2026-12-03T18:16:00+05:30').getTime() + DONE_WAIT_MS) }),
+    ])
+    await work()
+    // every group that takes the peeling brief gets it; Qc Dept, by default, does not
+    expect(sent.map((message) => message.number)).toEqual([ADMIN])
+    expect(sent[0]!.text).toContain('*Daily Peeling Report* · 3/12/26\n')
+
+    // the PC goes off 4 minutes later with nothing more weighed: no second report
+    plant.pc = 'off'
+    plant.pcSince = '2026-12-03T18:20:00+05:30'
+    at('2026-12-03T18:35:00+05:30')
+    await peelingReportTick(deps)
+    await work()
+    expect(sent).toHaveLength(1)
+    expect(await store.findMessage('out-1')).toMatchObject({ purpose: 'peeling_report' })
+  })
+
+  it('ignores other talk, questions, other groups and its own posts', async () => {
+    const { deps, store, queued } = setup()
+    await store.saveWaGroup(QC, { subject: 'Qc Dept Tierra', processes: ['thickness_watch'] })
+    await notePeelingDone(deps, groupMessage('18/10/25 finished'))
+    await notePeelingDone(deps, groupMessage('peeling completed?'))
+    await notePeelingDone(deps, groupMessage('Peeling completed', QC))
+    await notePeelingDone(deps, groupMessage('Peeling completed', '919800000001@s.whatsapp.net'))
+    await notePeelingDone(deps, groupMessage('Peeling completed', ADMIN, { fromMe: true }))
+    expect(queued).toEqual([])
+    // with the bot on a person's own phone, what they type themselves counts
+    const personal = setup('personal')
+    await notePeelingDone(personal.deps, groupMessage('Peeling completed', ADMIN, { fromMe: true }))
+    expect(personal.queued.map((job) => job.kind)).toEqual([JOB_PEELING_DONE])
+  })
+
+  it('says so in the group when nothing was weighed today', async () => {
+    const { deps, sent, work, at } = setup()
+    plant.lastAt = '2026-12-02T18:14:00+05:30'
+    at('2026-12-03T11:00:00+05:30')
+    await notePeelingDone(deps, groupMessage('Peeling completed'))
+    await work()
+    expect(sent).toEqual([{ number: ADMIN, text: expect.stringContaining('Nothing has been weighed at the peeling scale today') }])
+    expect(plant.days).toEqual([])
   })
 })
