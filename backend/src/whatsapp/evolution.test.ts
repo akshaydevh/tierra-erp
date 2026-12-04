@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { HttpEvolution, groupsFrom } from './evolution'
 
 const env = {
@@ -191,6 +191,112 @@ describe('HttpEvolution', () => {
     expect(timeout.mock.calls.map(([ms]) => ms)).toEqual([20_000, 60_000, 20_000])
     expect(signals.every((signal) => signal instanceof AbortSignal)).toBe(true)
     timeout.mockRestore()
+  })
+})
+
+describe('HttpEvolution group list', () => {
+  const RATE_LIMITED = { status: 500, body: { status: 500, error: 'Internal Server Error', response: { message: 'rate-overlimit' } } }
+  const listed = (subject: string) => ({ status: 200, body: [{ id: '120363000000000001@g.us', subject, size: 3 }] })
+  const MINUTE = 60_000
+
+  /** Answers the group-list calls in turn and counts them; any other call gets 200 {}. */
+  function gateway(answers: Array<{ status: number; body: unknown }>) {
+    const seen = { groupCalls: 0 }
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (!url.includes('/group/fetchAllGroups/')) return new Response('{}', { status: 200 })
+        seen.groupCalls += 1
+        const answer = answers.shift() ?? { status: 599, body: 'no answer left' }
+        return new Response(JSON.stringify(answer.body), { status: answer.status })
+      }),
+    )
+    return seen
+  }
+
+  const subjects = (groups: Array<{ subject: string }>) => groups.map((group) => group.subject)
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-04T09:00:00Z'))
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
+
+  it('uses a list again for 10 minutes, then asks again', async () => {
+    const seen = gateway([listed('A'), listed('B')])
+    const evolution = new HttpEvolution(env)
+    expect(subjects(await evolution.fetchAllGroups())).toEqual(['A'])
+    vi.advanceTimersByTime(9 * MINUTE)
+    expect(subjects(await evolution.fetchAllGroups())).toEqual(['A'])
+    expect(seen.groupCalls).toBe(1)
+    vi.advanceTimersByTime(1 * MINUTE)
+    expect(subjects(await evolution.fetchAllGroups())).toEqual(['B'])
+    expect(seen.groupCalls).toBe(2)
+  })
+
+  it('makes one request for callers asking at the same time', async () => {
+    const seen = gateway([listed('A')])
+    const evolution = new HttpEvolution(env)
+    const lists = await Promise.all([evolution.fetchAllGroups(), evolution.fetchAllGroups(), evolution.fetchAllGroups()])
+    expect(lists.map(subjects)).toEqual([['A'], ['A'], ['A']])
+    expect(seen.groupCalls).toBe(1)
+  })
+
+  it('after rate-overlimit waits 15 minutes, using the last list meanwhile', async () => {
+    const seen = gateway([listed('A'), RATE_LIMITED, listed('B')])
+    const evolution = new HttpEvolution(env)
+    await evolution.fetchAllGroups()
+    vi.advanceTimersByTime(11 * MINUTE)
+    expect(subjects(await evolution.fetchAllGroups())).toEqual(['A'])
+    expect(console.warn).toHaveBeenCalledWith(
+      'WhatsApp rate-limited the group list; not asking again for 15 minutes, using the list from 2026-12-04T09:00:00.000Z',
+    )
+    vi.advanceTimersByTime(14 * MINUTE)
+    expect(subjects(await evolution.fetchAllGroups())).toEqual(['A'])
+    expect(seen.groupCalls).toBe(2)
+    vi.advanceTimersByTime(1 * MINUTE)
+    expect(subjects(await evolution.fetchAllGroups())).toEqual(['B'])
+    expect(seen.groupCalls).toBe(3)
+  })
+
+  it('fails while paused when there is no list, or only one over an hour old', async () => {
+    const seen = gateway([RATE_LIMITED, listed('A'), RATE_LIMITED])
+    const evolution = new HttpEvolution(env)
+    await expect(evolution.fetchAllGroups()).rejects.toThrow('rate-overlimit')
+    vi.advanceTimersByTime(5 * MINUTE)
+    await expect(evolution.fetchAllGroups()).rejects.toThrow(
+      'WhatsApp is rate-limiting group lookups; not asking again until 2026-12-04T09:15:00.000Z',
+    )
+    expect(seen.groupCalls).toBe(1)
+    vi.advanceTimersByTime(10 * MINUTE)
+    expect(subjects(await evolution.fetchAllGroups())).toEqual(['A'])
+    vi.advanceTimersByTime(60 * MINUTE)
+    await expect(evolution.fetchAllGroups()).rejects.toThrow('rate-overlimit')
+    expect(seen.groupCalls).toBe(3)
+  })
+
+  it('asks again straight away after any other failure', async () => {
+    const seen = gateway([{ status: 502, body: 'down' }, listed('A')])
+    const evolution = new HttpEvolution(env)
+    await expect(evolution.fetchAllGroups()).rejects.toThrow('502')
+    expect(subjects(await evolution.fetchAllGroups())).toEqual(['A'])
+    expect(seen.groupCalls).toBe(2)
+  })
+
+  it('forgets the list and the pause when the instance is deleted', async () => {
+    const seen = gateway([listed('A'), RATE_LIMITED, listed('B')])
+    const evolution = new HttpEvolution(env)
+    await evolution.fetchAllGroups()
+    vi.advanceTimersByTime(11 * MINUTE)
+    await evolution.fetchAllGroups()
+    await evolution.deleteInstance()
+    expect(subjects(await evolution.fetchAllGroups())).toEqual(['B'])
+    expect(seen.groupCalls).toBe(3)
   })
 })
 

@@ -5,6 +5,12 @@ export const INSTANCE_NAME = 'tierra'
 const REQUEST_TIMEOUT_MS = 20_000
 const MEDIA_TIMEOUT_MS = 60_000
 const ERROR_BODY_CHARS = 300
+/** A group list this young is used again instead of asking WhatsApp. */
+const GROUPS_FRESH_MS = 10 * 60_000
+/** After WhatsApp answers rate-overlimit, nobody asks it for the group list for this long. */
+const GROUPS_PAUSE_MS = 15 * 60_000
+/** While paused, a list up to this old stands in; an older one is not trusted to say which groups the bot is in. */
+const GROUPS_STALE_MS = 60 * 60_000
 
 /** What the gateway said when it refused a call, on one line and cut short, so a logged failure says why. */
 function gatewayReason(body: string): string {
@@ -133,7 +139,21 @@ type EvolutionEnv = {
 }
 
 export class HttpEvolution implements EvolutionClient {
+  private groups: { list: WhatsappGroup[]; at: number } | null = null
+  private groupsRequest: Promise<WhatsappGroup[]> | null = null
+  private groupsPausedUntil = 0
+
   constructor(private readonly env: EvolutionEnv) {}
+
+  /** Another number may be paired next, with groups and limits of its own. */
+  private forgetGroups(): void {
+    this.groups = null
+    this.groupsPausedUntil = 0
+  }
+
+  private recentGroups(maxAgeMs: number): WhatsappGroup[] | null {
+    return this.groups && Date.now() - this.groups.at < maxAgeMs ? this.groups.list : null
+  }
 
   private webhookBody() {
     const base = this.env.webhookUrl.replace(/\/$/, '')
@@ -165,6 +185,7 @@ export class HttpEvolution implements EvolutionClient {
   }
 
   async deleteInstance(): Promise<void> {
+    this.forgetGroups()
     const response = await fetch(
       `${this.env.evolutionUrl.replace(/\/$/, '')}/instance/delete/${INSTANCE_NAME}`,
       {
@@ -242,9 +263,44 @@ export class HttpEvolution implements EvolutionClient {
     return { messageId: messageIdFrom(data) }
   }
 
+  /**
+   * Every group the bot is in. WhatsApp refuses this lookup ("rate-overlimit") when it is asked often, and the
+   * peeling brief alone runs every few minutes, so a list is used again for 10 minutes and callers asking at the
+   * same time share one request. After rate-overlimit nobody asks for 15 minutes: a list up to an hour old stands
+   * in meanwhile, and without one the call fails, so callers fall back to their saved groups.
+   */
   async fetchAllGroups(): Promise<WhatsappGroup[]> {
-    const data = await this.request(`/group/fetchAllGroups/${INSTANCE_NAME}?getParticipants=false`)
-    return groupsFrom(data)
+    const fresh = this.recentGroups(GROUPS_FRESH_MS)
+    if (fresh) return fresh
+    if (Date.now() < this.groupsPausedUntil) {
+      const stale = this.recentGroups(GROUPS_STALE_MS)
+      if (stale) return stale
+      throw new Error(
+        `WhatsApp is rate-limiting group lookups; not asking again until ${new Date(this.groupsPausedUntil).toISOString()}`,
+      )
+    }
+    this.groupsRequest ??= this.requestGroups().finally(() => {
+      this.groupsRequest = null
+    })
+    return this.groupsRequest
+  }
+
+  private async requestGroups(): Promise<WhatsappGroup[]> {
+    try {
+      const list = groupsFrom(await this.request(`/group/fetchAllGroups/${INSTANCE_NAME}?getParticipants=false`))
+      this.groups = { list, at: Date.now() }
+      return list
+    } catch (error) {
+      if (!(error instanceof Error) || !error.message.includes('rate-overlimit')) throw error
+      this.groupsPausedUntil = Date.now() + GROUPS_PAUSE_MS
+      const stale = this.recentGroups(GROUPS_STALE_MS)
+      console.warn(
+        `WhatsApp rate-limited the group list; not asking again for ${GROUPS_PAUSE_MS / 60_000} minutes` +
+          (stale ? `, using the list from ${new Date(this.groups?.at ?? 0).toISOString()}` : ''),
+      )
+      if (stale) return stale
+      throw error
+    }
   }
 
   async fetchGroupParticipants(groupJid: string): Promise<GroupParticipant[]> {
