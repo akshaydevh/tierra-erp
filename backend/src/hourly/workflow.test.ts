@@ -6,7 +6,7 @@ import { runDueJobs } from '../jobs/worker'
 import type { EvolutionClient, GroupParticipant } from '../whatsapp/evolution'
 import type { IncomingMessage } from '../whatsapp/parse'
 import { MemoryProductionHourlyStore } from './store'
-import { fromTime, hourlyText, noteHourlyPost } from './workflow'
+import { fromTime, noteHourlyPost } from './workflow'
 
 const QC = '120363000000002@g.us'
 const PRODUCTION = '120363000000003@g.us'
@@ -151,21 +151,35 @@ describe('hourly production output', () => {
     expect(out[0]!.text).toBe(
       ensureTierraPrefix(
         [
-          '*Production 11:18* · first report, 9:45 am–11:18 (1 h 33 min)',
-          '*397.5 kg* · 256.5 kg/h',
-          'Pouches: Tata Fabsta 170g 650 · Brahmins 150g 1,430 · Granamma 250g 170',
-          'Bulk bags: 3',
+          '🏭 *Production hourly report*',
+          '19 Nov · started 9:45 AM',
+          '*9:45–11:18 AM: 367.5 kg packed + 30 kg bulk*',
+          '```',
+          'Till   Packed Bulk Total',
+          '11:18   367.5 30.0 397.5',
+          '',
+          'Shift   367.5 30.0 397.5',
+          '',
+          'Avg/hr  237.1 19.4 256.5',
+          '```',
         ].join('\n'),
       ),
     )
     expect(out[1]!.text).toBe(
       ensureTierraPrefix(
         [
-          '*Production 12:34* · last 1 h 16 min (11:18–12:34)',
-          '*+399.3 kg* · 315.2 kg/h',
-          'Pouches: Tata Fabsta 170g +1,410 · Brahmins 150g +447 · Granamma 250g +90',
-          'Bulk bags: +7 (now 10)',
-          'Since 9:45 am: 796.8 kg',
+          '🏭 *Production hourly report*',
+          '19 Nov · started 9:45 AM',
+          '*11:18 AM–12:34 PM: 329.3 kg packed + 70 kg bulk*',
+          '```',
+          'Till   Packed  Bulk Total',
+          '11:18   367.5  30.0 397.5',
+          '12:34   329.3  70.0 399.3',
+          '',
+          'Shift   696.8 100.0 796.8',
+          '',
+          'Avg/hr  247.4  35.5 282.9',
+          '```',
         ].join('\n'),
       ),
     )
@@ -273,7 +287,9 @@ describe('hourly production output', () => {
     await say(ctx, REPORT_2, minutes(90))
     await say(ctx, REPORT_1, minutes(150))
     await settle(ctx)
-    expect(to(ctx, OUTPUT).at(-1)?.text).toContain('Total is 399.3 kg lower than the report at 11:15 (796.8 → 397.5 kg): a correction?')
+    const text = to(ctx, OUTPUT).at(-1)?.text
+    expect(text).toContain('*11:15 AM–12:15 PM: total 399.3 kg lower*')
+    expect(text).toContain('⚠️ 12:15 PM total 397.5 kg is lower than 796.8 kg at 11:15 AM: a correction?')
   })
 
   it('counts a report sent twice once, ignores other groups and its own posts, and posts nothing without an output group', async () => {
@@ -303,24 +319,5 @@ describe('the run start time from the header', () => {
     expect(fromTime({ fromMinutes: 9 * 60 + 45 }, new Date('2026-11-19T11:18:00+05:30'))).toEqual(new Date('2026-11-19T09:45:00+05:30'))
     expect(fromTime({ fromMinutes: 22 * 60 + 40 }, new Date('2026-11-20T01:22:00+05:30'))).toEqual(new Date('2026-11-19T22:40:00+05:30'))
     expect(fromTime({ fromMinutes: null }, T0)).toBeNull()
-  })
-})
-
-describe('the hourly output text', () => {
-  it('names a missing report gap in hours', () => {
-    const base = {
-      groupJid: PRODUCTION,
-      istDate: '2026-11-19',
-      senderJid: VISHNU,
-      senderName: null,
-      fromText: '9:45 am',
-      closing: false,
-      totalFromLines: false,
-      bulkKg: null,
-      previousId: null,
-    }
-    const previous = { ...base, id: 'a', messageId: 'a', postedAt: new Date('2026-11-19T19:49:00+05:30'), totalKg: 2700, bulkBags: 5, lines: [], deltaKg: null, minutes: null }
-    const report = { ...base, id: 'b', messageId: 'b', postedAt: new Date('2026-11-19T23:49:00+05:30'), totalKg: 3082.3, bulkBags: 5, lines: [], deltaKg: 382.3, minutes: 240, previousId: 'a' }
-    expect(hourlyText(report, previous).split('\n').slice(0, 2)).toEqual(['*Production 23:49* · last 4 h (19:49–23:49)', '*+382.3 kg* · 95.6 kg/h'])
   })
 })

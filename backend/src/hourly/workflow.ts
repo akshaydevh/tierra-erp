@@ -10,7 +10,8 @@ import { isBotEcho } from '../whatsapp/brand'
 import { lidKey } from '../whatsapp/identity'
 import { deliveryAddress, isGroupJid, type IncomingMessage } from '../whatsapp/parse'
 import { phoneDigits } from '../whatsapp/qr'
-import { isProductionStart, lineKey, lineLabel, readHourlyReport, type HourlyReport } from './parse'
+import { hourlyText } from './message'
+import { isProductionStart, readHourlyReport, type HourlyReport } from './parse'
 import type { HourlyReportRow, HourlyRun, ProductionHourlyStore } from './store'
 
 // Hourly production output (agreed with JP 2026-12-03; Settings → WhatsApp groups):
@@ -158,6 +159,8 @@ async function noteReport(
     totalFromLines: report.totalFromLines,
     bulkBags: report.bulkBags,
     bulkKg: report.bulkKg,
+    bulkReasons: report.bulkReasons,
+    notes: report.notes,
     lines: report.lines,
     previousId: paired ? (previous as HourlyReportRow).id : null,
     deltaKg: Math.round((paired ? report.totalKg - (previous as HourlyReportRow).totalKg : report.totalKg) * 1000) / 1000,
@@ -242,54 +245,27 @@ async function schedule(deps: AgentDeps, run: HourlyRun): Promise<void> {
   })
 }
 
-const KG = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 1 })
-const COUNT = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 0 })
-const signed = (value: number, format: Intl.NumberFormat) => `${value < 0 ? '−' : '+'}${format.format(Math.abs(value))}`
+/** The run's longest stretch of reports a post shows: about two days of hourly reports. */
+const CHAIN_LIMIT = 48
 
-/** What the dedicated group sees for one report: the output since the previous report of its run. */
-export function hourlyText(report: HourlyReportRow, previous: HourlyReportRow | null): string {
-  const at = report.postedAt
-  const lines: string[] = []
-  const minutes = report.minutes
-  if (previous) {
-    lines.push(`*Production ${clockTime(at)}* · last ${duration(minutes ?? 0)} (${clockTime(previous.postedAt, at)}–${clockTime(at)})`)
-  } else {
-    const since = report.fromText ? `${report.fromText}–${clockTime(at)}` : `to ${clockTime(at)}`
-    lines.push(`*Production ${clockTime(at)}* · first report, ${since}${minutes ? ` (${duration(minutes)})` : ''}`)
+/** The run's reports up to `report`, oldest first, following each report's link to the one before it. */
+export async function runChain(store: ProductionHourlyStore, report: HourlyReportRow): Promise<HourlyReportRow[]> {
+  const chain = [report]
+  let cursor = report
+  while (cursor.previousId && chain.length < CHAIN_LIMIT) {
+    const previous = await store.getReport(cursor.previousId)
+    if (!previous) break
+    chain.unshift(previous)
+    cursor = previous
   }
-  const delta = report.deltaKg ?? report.totalKg
-  if (previous && delta < -0.5) {
-    lines.push(
-      `Total is ${KG.format(-delta)} kg lower than the report at ${clockTime(previous.postedAt, at)} (${KG.format(previous.totalKg)} → ${KG.format(report.totalKg)} kg): a correction?`,
-    )
-  } else {
-    const rate = minutes && minutes >= 15 ? ` · ${KG.format((delta * 60) / minutes)} kg/h` : ''
-    lines.push(`*${previous ? signed(delta, KG) : KG.format(delta)} kg*${rate}`)
-  }
-  const before = new Map((previous?.lines ?? []).map((line) => [lineKey(line), line.pouches]))
-  const packs = report.lines
-    .map((line) => ({ label: lineLabel(line), change: line.pouches - (before.get(lineKey(line)) ?? 0) }))
-    .filter((pack) => pack.change !== 0)
-  if (packs.length) {
-    lines.push(`Pouches: ${packs.map((pack) => `${pack.label} ${previous ? signed(pack.change, COUNT) : COUNT.format(pack.change)}`).join(' · ')}`)
-  } else if (report.lines.length) {
-    lines.push('Pouches: no change')
-  }
-  if (report.bulkBags !== null) {
-    const change = report.bulkBags - (previous?.bulkBags ?? 0)
-    lines.push(previous ? `Bulk bags: ${signed(change, COUNT)} (now ${COUNT.format(report.bulkBags)})` : `Bulk bags: ${COUNT.format(report.bulkBags)}`)
-  }
-  if (previous) lines.push(`Since ${report.fromText ?? 'the start'}: ${KG.format(report.totalKg)} kg`)
-  if (report.closing) lines.push('Last report of this run.')
-  return lines.join('\n')
+  return chain
 }
 
 async function postReport(deps: AgentDeps, reportId: string): Promise<void> {
   const store = deps.productionHourly
   const report = await store?.getReport(reportId)
   if (!store || !report) return
-  const previous = report.previousId ? await store.getReport(report.previousId) : null
-  const body = ensureTierraPrefix(hourlyText(report, previous))
+  const body = ensureTierraPrefix(hourlyText(await runChain(store, report)))
   for (const jid of await reportGroups(deps)) {
     const sent = await deps.evolution.sendText(deliveryAddress(jid), body)
     if (!sent.messageId) continue

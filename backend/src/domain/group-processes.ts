@@ -33,7 +33,7 @@ export const GROUP_PROCESSES = [
   {
     id: 'production_hourly_report',
     label: 'Hourly output report',
-    description: 'Each hourly production report read from the production group is posted here as the output since the report before it: kg (and kg/h), pouches per pack and bulk bags, with the run\'s total so far.',
+    description: 'Each hourly production report read from the production group is posted here as a table of the run so far: a row per report with the kg packed, in bulk bags and in all since the report before it, then the shift total and kg per hour. The latest hour\'s packed kg is in bold; bulk bags QC gave a reason for (⚠️) and QC\'s notes (📝) follow the table.',
   },
   {
     id: 'thickness_report',

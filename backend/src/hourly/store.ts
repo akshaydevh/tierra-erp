@@ -1,5 +1,5 @@
 import type postgres from 'postgres'
-import type { ReportLine } from './parse'
+import type { BulkReason, ReportLine } from './parse'
 
 // Hourly production reports and the runs they belong to (migration 0024). Postgres in the app; in memory for tests.
 
@@ -21,6 +21,10 @@ export type HourlyReportRow = {
   totalFromLines: boolean
   bulkBags: number | null
   bulkKg: number | null
+  /** Bulk bags whose line says why they were filled, one per reason (migration 0026). */
+  bulkReasons: BulkReason[]
+  /** QC's remarks beside the figures ("machine count shows variation after power failure"). */
+  notes: string[]
   lines: ReportLine[]
   /** The run's report before this one; null for the run's first report. */
   previousId: string | null
@@ -77,9 +81,9 @@ const text = (value: unknown): string | null => (value === null || value === und
 const number = (value: unknown): number | null => (value === null || value === undefined ? null : Number(value))
 const dateText = (value: unknown): string => (value instanceof Date ? value.toISOString().slice(0, 10) : String(value).slice(0, 10))
 
-function linesFrom(value: unknown): ReportLine[] {
+function listFrom<T>(value: unknown): T[] {
   const parsed = typeof value === 'string' ? (JSON.parse(value) as unknown) : value
-  return Array.isArray(parsed) ? (parsed as ReportLine[]) : []
+  return Array.isArray(parsed) ? (parsed as T[]) : []
 }
 
 function reportFromRow(row: Record<string, unknown>): HourlyReportRow {
@@ -97,7 +101,9 @@ function reportFromRow(row: Record<string, unknown>): HourlyReportRow {
     totalFromLines: Boolean(row.total_from_lines),
     bulkBags: number(row.bulk_bags),
     bulkKg: number(row.bulk_kg),
-    lines: linesFrom(row.lines),
+    bulkReasons: listFrom<BulkReason>(row.bulk_reasons),
+    notes: listFrom<string>(row.notes),
+    lines: listFrom<ReportLine>(row.lines),
     previousId: text(row.previous_id),
     deltaKg: number(row.delta_kg),
     minutes: number(row.minutes),
@@ -130,10 +136,11 @@ export class PgProductionHourlyStore implements ProductionHourlyStore {
     const rows = await this.sql`
       insert into production_hourly_reports
         (id, group_jid, message_id, posted_at, ist_date, sender_jid, sender_name, from_text, closing, total_kg,
-         total_from_lines, bulk_bags, bulk_kg, lines, previous_id, delta_kg, minutes)
+         total_from_lines, bulk_bags, bulk_kg, bulk_reasons, notes, lines, previous_id, delta_kg, minutes)
       values (${report.id}, ${report.groupJid}, ${report.messageId}, ${iso(report.postedAt)}::timestamptz,
         ${report.istDate}, ${report.senderJid}, ${report.senderName}, ${report.fromText}, ${report.closing},
         ${report.totalKg}, ${report.totalFromLines}, ${report.bulkBags}, ${report.bulkKg},
+        ${JSON.stringify(report.bulkReasons)}::text::jsonb, ${JSON.stringify(report.notes)}::text::jsonb,
         ${JSON.stringify(report.lines)}::text::jsonb, ${report.previousId}, ${report.deltaKg}, ${report.minutes})
       on conflict do nothing
       returning id`

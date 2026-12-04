@@ -34,6 +34,8 @@ describe('reading the hourly production report', () => {
       ],
       bulkBags: 10,
       bulkKg: 100,
+      bulkReasons: [],
+      notes: [],
       totalKg: 796.75,
       totalFromLines: false,
     })
@@ -160,6 +162,57 @@ Total production = 1,606.795kg`)
     expect(report?.totalKg).toBe(359.45)
     expect(report?.totalFromLines).toBe(true)
     expect(report?.lines[0]?.brand).toBe('ITC - Salted')
+  })
+
+  it('reads bulk bags with the reason before the count, and keeps the reason per kind of bag', () => {
+    const report = readHourlyReport(
+      [
+        '*Production report from 10:05 am to till now*',
+        '*Too Yumm Salt*',
+        '75g - 3,000 pouches = 225 kg',
+        '# Bulk Bag (rippened chips for sorting) - 3 nos. = 45 Kg',
+        '# Bulk Bag [ oily chips ] - 2 nos. = 30 Kg',
+        '#Bulk Bag (Rippened chips for sorting) - 1 no. = 15 Kg (Aprx.)',
+        '#Bulkbag - 2 bag = 24 kg (Approx.12 kg)',
+        '*Total production = 339 kg*',
+      ].join('\n'),
+    )
+    expect(report).toMatchObject({
+      bulkBags: 8,
+      bulkKg: 114,
+      bulkReasons: [
+        { reason: 'rippened chips for sorting', bags: 4 },
+        { reason: 'oily chips', bags: 2 },
+      ],
+      totalKg: 339,
+    })
+    expect(readHourlyReport('Production report from 9:00 am to till now\n#Bulk Bags for sorting - 2 nos. = 24 Kg\nTotal production = 24 kg')?.bulkReasons).toEqual([
+      { reason: 'for sorting', bags: 2 },
+    ])
+  })
+
+  it("keeps QC's notes: a line in brackets, an NB line, a sentence after the total; not approx weights or brand names", () => {
+    const report = readHourlyReport(
+      [
+        '*Production report from 09:41 am to till now*',
+        "Let's try",
+        '54g - 2,470 pouches = 133.38 kg',
+        '(including repacked 500g 1207 pouches = 603.5 kg)',
+        '#Bulkbag - 2 bag = 24 kg',
+        '(Approx.12 kg)',
+        '*Total production = 157.38 kg*',
+        'Machine count may vary due to power failure',
+        'MOM MM',
+        'NB : final report may vary since the machine count is lost after 7:57 pm.',
+      ].join('\n'),
+    )
+    expect(report?.notes).toEqual([
+      'including repacked 500g 1207 pouches = 603.5 kg',
+      'Machine count may vary due to power failure',
+      'final report may vary since the machine count is lost after 7:57 pm.',
+    ])
+    // the bracketed repack line is a remark, not a pack line counted twice
+    expect(report?.lines).toEqual([{ brand: "Let's try", grams: 54, variant: null, pouches: 2470, kg: 133.38 }])
   })
 
   it('is not a report without the header, or without any figure', () => {

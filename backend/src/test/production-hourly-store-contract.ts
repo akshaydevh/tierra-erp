@@ -22,6 +22,8 @@ export function reportRow(id: string, minute: number, overrides: Partial<HourlyR
     totalFromLines: false,
     bulkBags: 3,
     bulkKg: 30,
+    bulkReasons: [],
+    notes: [],
     lines: [{ brand: 'Tata Fabsta', grams: 170, variant: null, pouches: 650, kg: 110.5 }],
     previousId: null,
     deltaKg: 397.5,
@@ -63,8 +65,10 @@ export async function productionHourlyStoreContract(store: ProductionHourlyStore
     reportRow('r-2', 150, {
       totalKg: 796.75,
       totalFromLines: true,
-      bulkBags: null,
-      bulkKg: null,
+      bulkBags: 5,
+      bulkKg: 60,
+      bulkReasons: [{ reason: 'rippened chips for sorting', bags: 2 }],
+      notes: ['Machine count shows variation after power failure'],
       closing: true,
       lines: [
         { brand: 'Too Yumm', grams: 65, variant: 'Export', pouches: 1818, kg: 118.17 },
@@ -80,7 +84,16 @@ export async function productionHourlyStoreContract(store: ProductionHourlyStore
     { brand: 'Too Yumm', grams: 65, variant: 'Export', pouches: 1818, kg: 118.17 },
     { brand: null, grams: 170, variant: null, pouches: 2060, kg: 350.2 },
   ])
-  expect(await store.getReport('r-2')).toMatchObject({ totalKg: 796.75, totalFromLines: true, bulkBags: null, closing: true, deltaKg: 399.25, minutes: 76 })
+  expect(await store.getReport('r-2')).toMatchObject({
+    totalKg: 796.75,
+    totalFromLines: true,
+    bulkBags: 5,
+    bulkReasons: [{ reason: 'rippened chips for sorting', bags: 2 }],
+    notes: ['Machine count shows variation after power failure'],
+    closing: true,
+    deltaKg: 399.25,
+    minutes: 76,
+  })
   // the latest report before a time, in that group only
   expect((await store.reportBefore(PRODUCTION, at(200)))?.id).toBe('r-2')
   expect((await store.reportBefore(PRODUCTION, at(150)))?.id).toBe('r-1')

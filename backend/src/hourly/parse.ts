@@ -23,6 +23,8 @@ export type ReportLine = {
   kg: number
 }
 
+export type BulkReason = { reason: string; bags: number }
+
 export type HourlyReport = {
   /** "9:45 am": when production started this run, as the header gives it. */
   fromText: string | null
@@ -33,6 +35,10 @@ export type HourlyReport = {
   lines: ReportLine[]
   bulkBags: number | null
   bulkKg: number | null
+  /** Bulk bags whose line says why they were filled ("rippened chips for sorting"), with how many; one per reason. */
+  bulkReasons: BulkReason[]
+  /** QC's remarks beside the figures: a line in brackets, an "NB:" line, a sentence after the total. */
+  notes: string[]
   /** The "Total production" line; the lines and bulk bags added up when it is missing. */
   totalKg: number
   totalFromLines: boolean
@@ -63,9 +69,43 @@ const LINE = new RegExp(
 )
 const LINE_NO_SIZE = new RegExp(`^\\s*([\\d,]+)\\s*${POUCHES}\\s*[=:-]\\s*([\\d,]+(?:\\.\\d+)?)\\s*kg`, 'i')
 const SIZE = /(\d+(?:\.\d+)?)\s*(?:g|gm|gms|gram|grams)\b/i
-/** "Bulk bag -10 bags =100kg", "Bulk bags - 3 bags ( approx 12 kg )", "Base Bulk bags = 38 = 456 kg". */
-const BULK = /bulk\s*bags?\s*[-–:=]?\s*([\d,]+)/i
+/**
+ * "Bulk bag -10 bags =100kg", "Bulk bags - 3 bags ( approx 12 kg )", "Base Bulk bags = 38 = 456 kg", and with the reason
+ * before the count: "Bulk Bag (rippened chips for sorting) - 3 nos. = 45 Kg", "Bulk Bags for sorting - 2 nos. = 24 Kg".
+ * Group 1 is that reason (often empty), group 2 the count.
+ */
+const BULK = /bulk\s*bags?\b([^\d=\n]{0,40}?)[-–:=]?\s*([\d,]+)/i
 const BULK_KG = /=\s*([\d,]+(?:\.\d+)?)\s*kg\b/i
+/** "Approx. 10kg", "apprx 12 kg", "aprox": the weight QC guesses per bulk bag. */
+const ROUGH = /\b(?:approx\w*|apprx|aprx|aprox|apporx|appx)\b\.?/i
+/** "(machine count shows variation after power failure)", "[ including repack ]". */
+const BRACKETED = /^[([]\s*(.+?)\s*[)\]]$/
+const NB = /^(?:nb|n\.b|note)\s*[:.-]\s*(.+)$/i
+
+/** The words on a bulk-bag line besides the counts and weights: why the bags were filled. */
+function bulkNoteOf(line: string, match: RegExpMatchArray): string | null {
+  const start = match.index ?? 0
+  const words = `${line.slice(0, start)} ${match[1] ?? ''} ${line.slice(start + match[0].length)}`
+    .replace(/[([][^)\]]*\b(?:approx\w*|apprx|aprx|aprox|apporx|appx)\b[^)\]]*[)\]]/gi, ' ')
+    .replace(/[\d.,]+\s*(?:kgs?|g)?\b/gi, ' ')
+    .replace(/\b(?:approx\w*|apprx|aprx|aprox|apporx|appx|each|bags?|bugs?|bulk|nos?|nil|kgs?|x)\b/gi, ' ')
+    .replace(/[^a-z&'’ ]+/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  return /[a-z]{3,}/i.test(words) ? words.slice(0, 80) : null
+}
+
+/** A remark QC wrote beside the figures, or null: a line in brackets (not "approx 12 kg"), "NB: …". */
+function remarkOf(line: string): string | null {
+  const bracketed = line.match(BRACKETED)
+  if (bracketed) {
+    const inner = bracketed[1]!
+    if (ROUGH.test(inner) || !/[a-z]{3,}.*\s.*[a-z]{2,}/i.test(inner)) return null
+    return inner.slice(0, 160)
+  }
+  const nb = line.match(NB)
+  return nb ? nb[1]!.trim().slice(0, 160) : null
+}
 
 function minutesOf(match: RegExpMatchArray): number | null {
   let hours = Number(match[1])
@@ -109,6 +149,9 @@ export function readHourlyReport(raw: string | null | undefined): HourlyReport |
   let brandGrams: number | null = null
   let bulkBags: number | null = null
   let bulkKg: number | null = null
+  const bulkReasons: BulkReason[] = []
+  const notes: string[] = []
+  let afterTotal = false
   const lines: ReportLine[] = []
   for (const rawLine of text.split('\n')) {
     const line = rawLine.trim()
@@ -116,14 +159,31 @@ export function readHourlyReport(raw: string | null | undefined): HourlyReport |
     const totalMatch = line.match(TOTAL)
     if (totalMatch) {
       total = num(totalMatch[1])
+      afterTotal = true
       continue
     }
     const bulk = line.match(BULK)
     if (bulk) {
       // a bulk-bag line per brand: they add up
-      bulkBags = (bulkBags ?? 0) + num(bulk[1])
+      const bags = num(bulk[2]!)
+      bulkBags = (bulkBags ?? 0) + bags
       const kg = line.slice((bulk.index ?? 0) + bulk[0].length).match(BULK_KG)
       if (kg) bulkKg = (bulkKg ?? 0) + num(kg[1])
+      const reason = bulkNoteOf(line, bulk)
+      const same = reason ? bulkReasons.find((entry) => reasonKey(entry.reason) === reasonKey(reason)) : undefined
+      if (same) same.bags += bags
+      else if (reason) bulkReasons.push({ reason, bags })
+      continue
+    }
+    // a remark, even one with figures in it ("(including repacked 500g 1207 pouches = 603.5 kg)"), is not a pack line
+    const remark = remarkOf(line)
+    if (remark) {
+      if (!notes.includes(remark)) notes.push(remark)
+      continue
+    }
+    // a sentence after the total ("Machine count may vary due to power failure"); a brand name there is short
+    if (afterTotal && !HEADER.test(line) && !/\d/.test(line) && line.split(/\s+/).length >= 5) {
+      if (!notes.includes(line)) notes.push(line.slice(0, 160))
       continue
     }
     const full = line.match(LINE)
@@ -155,6 +215,8 @@ export function readHourlyReport(raw: string | null | undefined): HourlyReport |
     lines,
     bulkBags,
     bulkKg,
+    bulkReasons,
+    notes,
     totalKg: total ?? Math.round(added * 1000) / 1000,
     totalFromLines: total === null,
   }
@@ -164,6 +226,11 @@ export function readHourlyReport(raw: string | null | undefined): HourlyReport |
 export function lineKey(line: Pick<ReportLine, 'brand' | 'grams' | 'variant'>): string {
   const norm = (value: string | null) => (value ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
   return `${norm(line.brand)}|${line.grams}|${norm(line.variant)}`
+}
+
+/** One key per bulk-bag reason: "Rippened chips for sorting" and "rippened  chips for sorting" are one. */
+export function reasonKey(reason: string): string {
+  return reason.toLowerCase().replace(/[^a-z]+/g, ' ').trim()
 }
 
 /** "Tata Fabsta 170g", "Too Yumm Korean 75g Export". */
