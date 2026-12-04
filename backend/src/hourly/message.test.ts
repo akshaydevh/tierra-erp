@@ -40,19 +40,19 @@ describe('the hourly output post', () => {
       [
         '🏭 *Production hourly report*',
         '4 Dec · started 11 AM',
-        '*2–3 PM: 268.5 kg packed*',
+        '*2–3 PM: 269 kg packed*',
         '```',
-        // each row is the output till that report (JP's sample had clock hours "11-12": see message.ts on width)
-        'Till    Packed Bulk   Total',
-        '12       293.9 12.0   305.9',
-        '1        312.4    -   312.4',
-        '2        287.0 10.0   297.0',
-        '3        268.5    -   268.5',
-        '',
-        'Shift  1,161.8 22.0 1,183.8',
-        '',
-        // 1,161.8 / 4 h = 290.45 and 1,183.8 / 4 = 295.95, rounded (the sample had them cut to 290.4 and 295.9)
-        'Avg/hr   290.5  5.5   296.0',
+        // each row is the output till that report (JP's sample had clock hours "11-12"), in whole kg with the columns
+        // split by bars, so WhatsApp does not read a row of figures as a phone number (see message.ts)
+        'Till | Packed| Bulk| Total',
+        '-----+-------+-----+------',
+        '12   |    294|   12|   306',
+        '1    |    312|    -|   312',
+        '2    |    287|   10|   297',
+        '3    |    269|    -|   269',
+        '-----+-------+-----+------',
+        'Shift|  1,162|   22| 1,184',
+        'Avg/h|    291|    6|   296',
         '```',
         // the bag added in that hour, with the reason QC gave; the reason repeated in later reports is not news
         '⚠️ Bulk 1–2 PM: 1 bag, low flavour',
@@ -67,16 +67,16 @@ describe('the hourly output post', () => {
       { at: ist('13:45'), totalKg: 763.18, bulkBags: 0, bulkKg: null },
     ])
     expect(outputRows(chain).map((row) => [span(row.from, row.to), row.packedKg, row.bulkKg, row.totalKg])).toEqual([
-      ['9:41–10:49 AM', 133.4, 24, 157.4],
+      ['9:41–10:49 AM', 133, 24, 157],
       // the bulk bags are gone from the next report's total: the row says so rather than hiding it
-      ['10:49 AM–12:24 PM', 474.1, -24, 450.1],
-      ['12:24–1:45 PM', 155.7, 0, 155.7],
+      ['10:49 AM–12:24 PM', 474, -24, 450],
+      ['12:24–1:45 PM', 156, 0, 156],
     ])
     const text = hourlyText(chain)
-    expect(text).toContain('*12:24–1:45 PM: 155.7 kg packed*')
-    expect(text).toContain('\n10:49   133.4  24.0 157.4\n')
-    // 763.2 kg in 4 h 4 min; the bulk bags came and went
-    expect(text).toContain('\nShift   763.2     - 763.2\n\nAvg/hr  187.7     - 187.7\n')
+    expect(text).toContain('*12:24–1:45 PM: 156 kg packed*')
+    expect(text).toContain('\n10:49|    133|   24|   157\n')
+    // 763 kg in 4 h 4 min; the bulk bags came and went
+    expect(text).toContain('\nShift|    763|    -|   763\nAvg/h|    188|    -|   188\n')
   })
 
   it('adds the bags of each reason added in an hour, the latest notes and the last report of the run', () => {
@@ -96,7 +96,8 @@ describe('the hourly output post', () => {
       },
     ])
     const text = hourlyText(chain)
-    expect(text).toContain('*9–10:05 PM: 255 kg packed + 45 kg bulk*')
+    expect(text).toContain('*9–10:05 PM: 255 kg packed*')
+    expect(text).toContain('\n10:05|    255|   45|   300\n')
     expect(text.split('\n').slice(-4)).toEqual([
       '⚠️ Bulk 8–9 PM: 2 bags, rippened chips for sorting',
       '⚠️ Bulk 9–10:05 PM: 1 bag, Rippened chips for sorting · 2 bags, oily chips',
@@ -109,7 +110,7 @@ describe('the hourly output post', () => {
     const night = run('11:40 pm', ist('23:40', '2026-12-03'), [{ at: ist('00:05'), totalKg: 40 }])
     const text = hourlyText(night)
     expect(text.split('\n').slice(0, 3)).toEqual(['🏭 *Production hourly report*', '3 Dec · started 11:40 PM', '*11:40 PM–12:05 AM: 40 kg packed*'])
-    expect(text).toContain('\n12:05   40.0    -  40.0\n')
-    expect(text).not.toContain('Avg/hr')
+    expect(text).toContain('\n12:05|     40|    -|    40\n')
+    expect(text).not.toContain('Avg/h')
   })
 })

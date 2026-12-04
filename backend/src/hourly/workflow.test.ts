@@ -153,14 +153,14 @@ describe('hourly production output', () => {
         [
           '🏭 *Production hourly report*',
           '19 Nov · started 9:45 AM',
-          '*9:45–11:18 AM: 367.5 kg packed + 30 kg bulk*',
+          '*9:45–11:18 AM: 368 kg packed*',
           '```',
-          'Till   Packed Bulk Total',
-          '11:18   367.5 30.0 397.5',
-          '',
-          'Shift   367.5 30.0 397.5',
-          '',
-          'Avg/hr  237.1 19.4 256.5',
+          'Till | Packed| Bulk| Total',
+          '-----+-------+-----+------',
+          '11:18|    368|   30|   398',
+          '-----+-------+-----+------',
+          'Shift|    368|   30|   398',
+          'Avg/h|    237|   19|   257',
           '```',
         ].join('\n'),
       ),
@@ -170,15 +170,15 @@ describe('hourly production output', () => {
         [
           '🏭 *Production hourly report*',
           '19 Nov · started 9:45 AM',
-          '*11:18 AM–12:34 PM: 329.3 kg packed + 70 kg bulk*',
+          '*11:18 AM–12:34 PM: 329 kg packed*',
           '```',
-          'Till   Packed  Bulk Total',
-          '11:18   367.5  30.0 397.5',
-          '12:34   329.3  70.0 399.3',
-          '',
-          'Shift   696.8 100.0 796.8',
-          '',
-          'Avg/hr  247.4  35.5 282.9',
+          'Till | Packed| Bulk| Total',
+          '-----+-------+-----+------',
+          '11:18|    368|   30|   398',
+          '12:34|    329|   70|   399',
+          '-----+-------+-----+------',
+          'Shift|    697|  100|   797',
+          'Avg/h|    247|   36|   283',
           '```',
         ].join('\n'),
       ),
@@ -288,8 +288,8 @@ describe('hourly production output', () => {
     await say(ctx, REPORT_1, minutes(150))
     await settle(ctx)
     const text = to(ctx, OUTPUT).at(-1)?.text
-    expect(text).toContain('*11:15 AM–12:15 PM: total 399.3 kg lower*')
-    expect(text).toContain('⚠️ 12:15 PM total 397.5 kg is lower than 796.8 kg at 11:15 AM: a correction?')
+    expect(text).toContain('*11:15 AM–12:15 PM: total 399 kg lower*')
+    expect(text).toContain('⚠️ 12:15 PM total 398 kg is lower than 797 kg at 11:15 AM: a correction?')
   })
 
   it('counts a report sent twice once, ignores other groups and its own posts, and posts nothing without an output group', async () => {
