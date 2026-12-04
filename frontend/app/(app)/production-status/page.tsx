@@ -6,13 +6,14 @@ import { Kpi, KpiStrip } from '@/components/kpi'
 import { SectionHead } from '@/components/section-head'
 import { StatusPill } from '@/components/status-pill'
 import { api } from '@/lib/api'
-import { addDays, day, isIsoDay, num, time } from '@/lib/format'
+import { addDays, day, dayShort, isIsoDay, istDay, num, time } from '@/lib/format'
 import { first, hrefFor, type SearchParams } from '@/lib/query'
 import type { HourlyReport, LineNow, ProductionStatusResponse, ProductionStop, StopReasonCategory } from '@/lib/types'
 
 // The production line as QC posts it in WhatsApp: "Production stopped" / "Restarted" in the QC group (Production stops)
 // and the hourly "Production report" in the production group (Hourly production reports). Both are turned on per group
-// in Settings → WhatsApp groups.
+// in Settings → WhatsApp groups. A production day runs from 07:00 to 07:00 the next morning, India time, so a run past
+// midnight stays on the day it started.
 
 const PATH = '/production-status'
 
@@ -29,6 +30,16 @@ function duration(minutes: number | null): string {
 }
 
 const minutesSince = (iso: string) => (Date.now() - new Date(iso).getTime()) / 60_000
+
+/** "17:18"; a time on another calendar day than `on` gets its date: "00:45, 5 Dec". */
+function clock(iso: string | null, on: string | null): string {
+  if (!iso) return '—'
+  const posted = istDay(iso)
+  return posted && posted !== on ? `${time(iso)}, ${dayShort(posted)}` : time(iso)
+}
+
+/** For the line now: the date only when it was not today. */
+const clockNow = (iso: string | null) => clock(iso, istDay(new Date().toISOString()))
 
 const REASON_LABEL: Record<StopReasonCategory | 'not_given', string> = {
   power: 'Power',
@@ -52,13 +63,13 @@ function LogPill({ stop }: { stop: ProductionStop }) {
   return <StatusPill status="needs" label={needs ? `Needs ${needs}` : 'Being checked'} tone="amber" />
 }
 
-const stopColumns: Column<ProductionStop>[] = [
-  { key: 'stoppedAt', label: 'Stopped', nowrap: true, render: (row) => time(row.stoppedAt), sub: (row) => row.stoppedBy ?? undefined },
+const stopColumns = (shown: string): Column<ProductionStop>[] => [
+  { key: 'stoppedAt', label: 'Stopped', nowrap: true, render: (row) => clock(row.stoppedAt, shown), sub: (row) => row.stoppedBy ?? undefined },
   {
     key: 'restartedAt',
     label: 'Restarted',
     nowrap: true,
-    render: (row) => (row.restartedAt ? time(row.restartedAt) : '—'),
+    render: (row) => clock(row.restartedAt, shown),
     sub: (row) => (row.restartedAt ? (row.restartedBy ?? undefined) : undefined),
   },
   {
@@ -66,6 +77,8 @@ const stopColumns: Column<ProductionStop>[] = [
     label: 'Time stopped',
     num: true,
     render: (row) => (row.status === 'open' ? `${duration(row.minutes)} so far` : duration(row.minutes)),
+    // a night stop restarted the next morning counts only up to the day's end
+    sub: (row) => (row.minutesInAll !== null ? `up to 07:00 · ${duration(row.minutesInAll)} in all` : undefined),
     tone: (row) => (row.status === 'open' ? 'warn' : undefined),
   },
   {
@@ -106,12 +119,12 @@ function packs(report: HourlyReport): string | undefined {
     .join(' · ')
 }
 
-const reportColumns: Column<HourlyReport>[] = [
+const reportColumns = (shown: string): Column<HourlyReport>[] => [
   {
     key: 'postedAt',
     label: 'Report',
     nowrap: true,
-    render: (row) => time(row.postedAt),
+    render: (row) => clock(row.postedAt, shown),
     sub: (row) => [row.by, row.closing ? 'closing report' : null].filter(Boolean).join(' · ') || undefined,
   },
   { key: 'deltaKg', label: 'Since the last report', num: true, render: (row) => kg(row.deltaKg), sub: (row) => (row.minutes ? `over ${duration(row.minutes)}` : undefined) },
@@ -133,7 +146,7 @@ function LineStatus({ now }: { now: LineNow }) {
       <div className="asof missing" role="status">
         <span className="dot" aria-hidden="true" />
         <span className="asoftext">
-          <b>Production stopped</b> since {time(now.since)}
+          <b>Production stopped</b> since {clockNow(now.since)}
           <span className="asofsub"> · {duration(minutesSince(now.since))} so far</span>
           <span className="asofsub"> · {now.cause ? `reason: ${now.cause}` : 'no reason posted yet'}</span>
         </span>
@@ -145,9 +158,9 @@ function LineStatus({ now }: { now: LineNow }) {
       <div className="asof" role="status">
         <span className="dot" aria-hidden="true" />
         <span className="asoftext">
-          <b>Production running</b> since {time(now.since)}
+          <b>Production running</b> since {clockNow(now.since)}
           <span className="asofsub">
-            {now.lastReportAt ? ` · last hourly report ${time(now.lastReportAt)} (${duration(minutesSince(now.lastReportAt))} ago)` : ' · no hourly report yet'}
+            {now.lastReportAt ? ` · last hourly report ${clockNow(now.lastReportAt)} (${duration(minutesSince(now.lastReportAt))} ago)` : ' · no hourly report yet'}
           </span>
         </span>
       </div>
@@ -158,7 +171,7 @@ function LineStatus({ now }: { now: LineNow }) {
       <span className="dot" aria-hidden="true" />
       <span className="asoftext">
         <b>No production running</b>
-        <span className="asofsub">{now.endedAt ? ` · last ended ${time(now.endedAt)}` : ' · nothing posted in the last 12 hours'}</span>
+        <span className="asofsub">{now.endedAt ? ` · last ended ${clockNow(now.endedAt)}` : ' · nothing posted in the last 12 hours'}</span>
       </span>
     </div>
   )
@@ -174,13 +187,17 @@ export default async function ProductionStatusPage({ searchParams }: { searchPar
   const after = addDays(shown, 1)
   const { output, stopped } = data
   const needLogging = stopped.restarted - stopped.logged
+  const span = `07:00 ${dayShort(shown)} to 07:00 ${dayShort(after)}`
 
   return (
     <>
       {isToday ? <AutoRefresh seconds={60} /> : null}
       {data.now ? <LineStatus now={data.now} /> : null}
       <div className="toolbar">
-        <DayPicker path={PATH} query={{}} value={shown} min={data.firstDay ?? undefined} max={data.today} label="Production on" />
+        <div className="daypick">
+          <DayPicker path={PATH} query={{}} value={shown} min={data.firstDay ?? undefined} max={data.today} label="Production day" />
+          <span className="daynote">{span}</span>
+        </div>
         <nav className="actions" aria-label="Nearby days">
           <Link className="btn-sec" href={hrefFor(PATH, { date: before })}>
             Previous day
@@ -197,13 +214,13 @@ export default async function ProductionStatusPage({ searchParams }: { searchPar
           ) : null}
         </nav>
       </div>
-      <KpiStrip label={`Production on ${day(shown)}`}>
+      <KpiStrip label={`Production day ${day(shown)}, ${span}`}>
         <Kpi
           chip="KG"
           tone="leaf"
           label="Output reported"
           value={output.reports ? kg(output.kg) : '—'}
-          stamp={output.reports ? `${num(output.reports)} hourly reports · last ${time(output.lastReportAt)}` : 'No hourly report'}
+          stamp={output.reports ? `${num(output.reports)} hourly ${output.reports === 1 ? 'report' : 'reports'} · last ${clock(output.lastReportAt, shown)}` : 'No hourly report'}
         />
         <Kpi
           chip="/h"
@@ -233,20 +250,20 @@ export default async function ProductionStatusPage({ searchParams }: { searchPar
         <SectionHead
           id="status-stops"
           title={`Stops on ${day(shown)}`}
-          sub="From QC's “Production stopped” and “Restarted” posts. A stop is logged once it has the time stopped, a specific reason and what was rectified; Tierra AI asks in the group for whatever is missing or too vague."
+          sub="From QC's “Production stopped” and “Restarted” posts, by the time of the stop post. A stop is logged once it has the time stopped, a specific reason and what was rectified; Tierra AI asks in the group for whatever is missing or too vague."
         />
         <DataTable
-          caption={`Production stops on ${day(shown)}`}
-          columns={stopColumns}
+          caption={`Production stops, ${span}`}
+          columns={stopColumns(shown)}
           rows={data.stops}
           rowKey={(row) => row.id}
-          empty={<p>No production stops posted on {day(shown)}.</p>}
+          empty={<p>No production stops posted from {span}.</p>}
         />
       </section>
       {data.reasons.length > 0 ? (
         <section className="sec" aria-labelledby="status-reasons">
           <SectionHead id="status-reasons" title="Time stopped by reason" sub="Stops that restarted or are still open, by the kind of reason given." />
-          <DataTable caption={`Time stopped by reason on ${day(shown)}`} columns={reasonColumns} rows={data.reasons} rowKey={(row) => row.category} />
+          <DataTable caption={`Time stopped by reason, ${span}`} columns={reasonColumns} rows={data.reasons} rowKey={(row) => row.category} />
         </section>
       ) : null}
       <section className="sec" aria-labelledby="status-output">
@@ -256,11 +273,11 @@ export default async function ProductionStatusPage({ searchParams }: { searchPar
           sub="From QC's hourly “Production report”. Each report gives the run's total so far; the output is the difference from the report before. Weights are nominal: pouches × pack size, plus the bulk bags."
         />
         <DataTable
-          caption={`Hourly production reports on ${day(shown)}`}
-          columns={reportColumns}
+          caption={`Hourly production reports, ${span}`}
+          columns={reportColumns(shown)}
           rows={data.reports}
           rowKey={(row) => row.id}
-          empty={<p>No hourly production report on {day(shown)}.</p>}
+          empty={<p>No hourly production report from {span}.</p>}
           total={output.reports ? { deltaKg: kg(output.kg), kgPerHour: output.kgPerHour === null ? '—' : `${num(output.kgPerHour)} kg/h` } : undefined}
         />
       </section>

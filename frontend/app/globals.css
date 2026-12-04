@@ -161,6 +161,7 @@ svg.i { width: 1.25em; height: 1.25em; fill: none; stroke: currentColor; stroke-
 .linkbtn:hover { color: var(--ink); }
 .daypick { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .daypick label { font-size: 13px; font-weight: 600; color: var(--inksoft); }
+.daynote { font-size: 13px; color: var(--mute); }
 .daypick input {
   height: 40px;
   padding: 0 12px;
@@ -860,6 +861,7 @@ button.fchip { cursor: pointer; }
 .linkbtn:hover { color: var(--ink); }
 .daypick { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .daypick label { font-size: 13px; font-weight: 600; color: var(--inksoft); }
+.daynote { font-size: 13px; color: var(--mute); }
 .daypick input {
   height: 40px;
   padding: 0 12px;

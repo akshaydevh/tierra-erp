@@ -1371,7 +1371,10 @@ export type ProductionStop = {
   status: 'open' | 'restarted' | 'completed' | 'superseded' | 'stale'
   stoppedAt: string
   restartedAt: string | null
+  /** Minutes stopped in this production day (cut at 07:00). */
   minutes: number | null
+  /** Minutes in all, when the stop ran past the day's end at 07:00. */
+  minutesInAll: number | null
   stoppedBy: string | null
   restartedBy: string | null
   cause: string | null
@@ -1398,8 +1401,12 @@ export type HourlyReport = {
 }
 
 export type ProductionStatusResponse = {
+  /** The production day shown: 07:00 that day to 07:00 the next, India time. */
   date: string
+  /** The production day now: before 07:00, yesterday. */
   today: string
+  from: string
+  to: string
   firstDay: string | null
   now: LineNow | null
   output: { kg: number; minutes: number; kgPerHour: number | null; reports: number; lastReportAt: string | null; runTotalKg: number | null }

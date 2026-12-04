@@ -1,11 +1,13 @@
-import { istToday } from '../agent/refs'
+import { productionDay, productionDayWindow } from '../domain/production-day'
 import type { ReportLine } from '../hourly/parse'
-import { day, isIsoDay, num, numOrNull, text, timestamp, type SapSql } from '../sap/db'
+import { isIsoDay, num, numOrNull, text, timestamp, type SapSql } from '../sap/db'
 import type { CauseCategory } from '../stops/reply-check'
 
-// The production line as QC reports it on WhatsApp, one India day at a time: the production stops (stops/, table
-// production_stops) and the hourly production reports (hourly/, production_hourly_reports and _runs). For today, also
-// whether the line is running or stopped now, read from the latest stop and the latest run.
+// The production line as QC reports it on WhatsApp, one production day at a time (07:00 to 07:00 India time, see
+// domain/production-day.ts): the production stops (stops/, table production_stops) and the hourly production reports
+// (hourly/, production_hourly_reports and _runs). A stop counts for the day of its stop post, a report for the day it
+// was posted. The tables' ist_date columns are calendar days and are not used here. For today, also whether the line
+// is running or stopped now, read from the latest stop and the latest run.
 
 /** A stop with no restart for this long is not taken as the line's state now (the stop log leaves it as stale). */
 const STALE_MS = 12 * 60 * 60_000
@@ -31,8 +33,10 @@ export type StatusStop = {
   status: StopStatus
   stoppedAt: string
   restartedAt: string | null
-  /** Minutes stopped; for a stop still open, the minutes so far. Null when no restart was posted. */
+  /** Minutes stopped in this production day; for a stop still open, the minutes so far. Null when no restart was posted. */
   minutes: number | null
+  /** Minutes stopped in all, when the stop ran past the day's end at 07:00 (a night stop restarted next morning). */
+  minutesInAll: number | null
   stoppedBy: string | null
   restartedBy: string | null
   cause: string | null
@@ -65,15 +69,18 @@ export type StatusReport = {
 }
 
 export type ProductionStatusDay = {
+  /** The production day shown: 07:00 that day to 07:00 the next, India time. */
   date: string
-  /** Today in India. */
+  /** The production day now: before 07:00, yesterday. */
   today: string
-  /** The first day with a stop or a report. */
+  from: string
+  to: string
+  /** The first production day with a stop or a report. */
   firstDay: string | null
   /** Null for a day other than today. */
   now: LineNow | null
   output: {
-    /** kg reported that day: the sum of each report's kg since the one before. */
+    /** kg reported in the production day: the sum of each report's kg since the one before. */
     kg: number
     minutes: number
     kgPerHour: number | null
@@ -86,7 +93,7 @@ export type ProductionStatusDay = {
   stops: StatusStop[]
   stopped: {
     count: number
-    /** Minutes stopped, counting a stop still open until now. */
+    /** Minutes stopped in the production day, counting a stop still open until now. */
     minutes: number
     restarted: number
     logged: number
@@ -108,9 +115,14 @@ function clear(value: unknown): boolean | null {
   return value === null || value === undefined ? null : Boolean(value)
 }
 
-function stopFrom(row: Record<string, unknown>, now: Date): StatusStop {
+/** A stop as the page shows it. Its minutes are cut at the day's end: a stop past 07:00 is mostly the night off. */
+function stopFrom(row: Record<string, unknown>, now: Date, dayEnd: Date): StatusStop {
   const status = String(row.status) as StopStatus
   const stoppedAt = new Date(row.stopped_at as Date)
+  const restartedAt = timestamp(row.restarted_at)
+  const until = status === 'open' ? now : restartedAt ? new Date(restartedAt) : null
+  const inAll = status === 'open' ? Math.max(0, minutesBetween(stoppedAt, now)) : numOrNull(row.minutes)
+  const pastEnd = until !== null && inAll !== null && until > dayEnd
   const cause = text(row.cause)
   const causeClear = clear(row.cause_clear)
   const fix = text(row.fix)
@@ -122,8 +134,9 @@ function stopFrom(row: Record<string, unknown>, now: Date): StatusStop {
     id: String(row.id),
     status,
     stoppedAt: stoppedAt.toISOString(),
-    restartedAt: timestamp(row.restarted_at),
-    minutes: status === 'open' ? Math.max(0, minutesBetween(stoppedAt, now)) : numOrNull(row.minutes),
+    restartedAt,
+    minutes: pastEnd ? Math.max(0, minutesBetween(stoppedAt, dayEnd)) : inAll,
+    minutesInAll: pastEnd ? inAll : null,
     stoppedBy: text(row.stopped_by_name),
     restartedBy: text(row.restarted_by_name),
     cause,
@@ -185,19 +198,26 @@ export async function lineNow(sql: SapSql, now: Date): Promise<LineNow> {
   return { state: 'idle', since: null, cause: null, lastReportAt, endedAt: ended ? ended.toISOString() : null }
 }
 
-/** One India day of production as QC posted it. Without a date: today. */
+/** One production day as QC posted it (07:00 to 07:00 India time). Without a date: the production day now. */
 export async function productionStatusDay(sql: SapSql, asked: string | null | undefined, now: Date = new Date()): Promise<ProductionStatusDay> {
-  const today = istToday(now)
+  const today = productionDay(now)
   const date = isIsoDay(asked) ? asked : today
+  const { from, to } = productionDayWindow(date)
+  // times go as ISO text cast to timestamptz (drizzle swaps the client's timestamp serializers, see stops/store.ts)
   const [[range], stopRows, reportRows, current] = await Promise.all([
-    sql`select least((select min(ist_date) from production_stops), (select min(ist_date) from production_hourly_reports)) as first_day`,
-    sql`select * from production_stops where ist_date = ${date}::date order by stopped_at`,
+    sql`select least((select min(stopped_at) from production_stops), (select min(posted_at) from production_hourly_reports)) as first_at`,
+    sql`
+      select * from production_stops
+      where stopped_at >= ${from.toISOString()}::timestamptz and stopped_at < ${to.toISOString()}::timestamptz
+      order by stopped_at`,
     sql`
       select id, posted_at, sender_name, from_text, closing, total_kg, delta_kg, minutes, bulk_bags, lines
-      from production_hourly_reports where ist_date = ${date}::date order by posted_at`,
+      from production_hourly_reports
+      where posted_at >= ${from.toISOString()}::timestamptz and posted_at < ${to.toISOString()}::timestamptz
+      order by posted_at`,
     date === today ? lineNow(sql, now) : Promise.resolve(null),
   ])
-  const stops = stopRows.map((row) => stopFrom(row, now))
+  const stops = stopRows.map((row) => stopFrom(row, now, to))
   const reports = reportRows.map(reportFrom)
 
   const counted = reports.filter((report) => report.deltaKg !== null)
@@ -218,7 +238,9 @@ export async function productionStatusDay(sql: SapSql, asked: string | null | un
   return {
     date,
     today,
-    firstDay: day(range?.first_day),
+    from: from.toISOString(),
+    to: to.toISOString(),
+    firstDay: range?.first_at != null ? productionDay(new Date(range.first_at as Date)) : null,
     now: current,
     output: {
       kg: rounded(outputKg),

@@ -85,6 +85,12 @@ export function day(iso: Maybe<string>): string {
   return p ? `${p.d} ${MONTHS[p.m - 1]} ${p.y}` : DASH
 }
 
+/** The India calendar day of a timestamp: "2026-07-23T20:00:00Z" → "2026-07-24". */
+export function istDay(iso: Maybe<string>): string | null {
+  const p = iso ? parts(iso) : null
+  return p ? `${p.y}-${String(p.m).padStart(2, '0')}-${String(p.d).padStart(2, '0')}` : null
+}
+
 /** "2026-07-23" → "23 Jul". */
 export function dayShort(iso: Maybe<string>): string {
   const p = iso ? parts(iso) : null

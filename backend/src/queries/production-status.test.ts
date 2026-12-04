@@ -8,16 +8,21 @@ import { productionStatusDay } from './production-status'
 type Row = Record<string, unknown>
 const at = (hhmm: string, date = '2026-12-04') => new Date(`${date}T${hhmm}:00+05:30`)
 
-function fakeSql(tables: { stops?: Row[]; runs?: Row[]; reports?: Row[]; firstDay?: string | null }): SapSql {
+function fakeSql(tables: { stops?: Row[]; runs?: Row[]; reports?: Row[]; firstAt?: Date | null }): SapSql {
   const stops = tables.stops ?? []
   const runs = tables.runs ?? []
   const reports = tables.reports ?? []
   const latest = (rows: Row[], key: string) => [...rows].sort((a, b) => (b[key] as Date).getTime() - (a[key] as Date).getTime()).slice(0, 1)
+  // from <= key < to, with the times sent as ISO text
+  const within = (rows: Row[], key: string, [from, to]: unknown[]) =>
+    rows
+      .filter((row) => (row[key] as Date) >= new Date(from as string) && (row[key] as Date) < new Date(to as string))
+      .sort((a, b) => (a[key] as Date).getTime() - (b[key] as Date).getTime())
   const tag = (strings: TemplateStringsArray, ...values: unknown[]) => {
     const query = strings.join('?')
-    if (query.includes('least(')) return Promise.resolve([{ first_day: tables.firstDay ?? null }])
-    if (query.includes('from production_stops where ist_date')) return Promise.resolve(stops.filter((row) => row.ist_date === values[0]))
-    if (query.includes('from production_hourly_reports where ist_date')) return Promise.resolve(reports.filter((row) => row.ist_date === values[0]))
+    if (query.includes('least(')) return Promise.resolve([{ first_at: tables.firstAt ?? null }])
+    if (query.includes('where stopped_at >=')) return Promise.resolve(within(stops, 'stopped_at', values))
+    if (query.includes('where posted_at >=')) return Promise.resolve(within(reports, 'posted_at', values))
     if (query.includes('from production_stops order by')) return Promise.resolve(latest(stops, 'stopped_at'))
     if (query.includes('max(restarted_at)')) {
       const restarts = stops.map((row) => row.restarted_at as Date | null).filter((value): value is Date => Boolean(value))
@@ -33,7 +38,6 @@ function fakeSql(tables: { stops?: Row[]; runs?: Row[]; reports?: Row[]; firstDa
 function stop(id: string, overrides: Row): Row {
   return {
     id,
-    ist_date: '2026-12-04',
     status: 'restarted',
     stopped_at: at('10:00'),
     restarted_at: at('10:20'),
@@ -54,7 +58,6 @@ function stop(id: string, overrides: Row): Row {
 function report(id: string, postedAt: Date, overrides: Row = {}): Row {
   return {
     id,
-    ist_date: '2026-12-04',
     posted_at: postedAt,
     sender_name: 'Albin',
     from_text: '9:45 am',
@@ -68,28 +71,35 @@ function report(id: string, postedAt: Date, overrides: Row = {}): Row {
   }
 }
 
-describe("a day's production status", () => {
+describe("a production day's status", () => {
   it('sums the hourly output and the stops, and says what each stop still needs', async () => {
     const sql = fakeSql({
-      firstDay: '2026-11-02',
+      // the first post, at 01:30 on 3 Nov, was in the production day of 2 Nov
+      firstAt: at('01:30', '2026-11-03'),
       stops: [
         stop('ps-1', {}),
         stop('ps-2', { stopped_at: at('13:00'), restarted_at: at('13:45'), minutes: '45', cause: 'issue', cause_clear: false, cause_category: null, fix: null, fix_clear: null, logged_at: null }),
         stop('ps-3', { stopped_at: at('15:00'), status: 'superseded', restarted_at: null, minutes: null, cause: null, cause_clear: null, fix: null, logged_at: null }),
       ],
       runs: [{ status: 'open', started_at: at('09:45'), closed_at: null }],
-      reports: [report('r-1', at('10:45')), report('r-2', at('11:50'), { total_kg: '700.4', delta_kg: '350.2', minutes: '65' }), report('r-0', at('23:00', '2026-12-03'), { ist_date: '2026-12-03' })],
+      reports: [report('r-1', at('10:45')), report('r-2', at('11:50'), { total_kg: '700.4', delta_kg: '350.2', minutes: '65' }), report('r-0', at('23:00', '2026-12-03'))],
     })
     const status = await productionStatusDay(sql, null, at('16:00'))
 
-    expect(status).toMatchObject({ date: '2026-12-04', today: '2026-12-04', firstDay: '2026-11-02' })
+    expect(status).toMatchObject({
+      date: '2026-12-04',
+      today: '2026-12-04',
+      from: at('07:00').toISOString(),
+      to: at('07:00', '2026-12-05').toISOString(),
+      firstDay: '2026-11-02',
+    })
     expect(status.output).toEqual({ kg: 700.4, minutes: 125, kgPerHour: 336.2, reports: 2, lastReportAt: at('11:50').toISOString(), runTotalKg: 700.4 })
     expect(status.reports[1]).toMatchObject({ deltaKg: 350.2, minutes: 65, kgPerHour: 323.3, by: 'Albin', lines: [{ grams: 170, pouches: 2060 }] })
     expect(status.stopped).toEqual({ count: 3, minutes: 65, restarted: 2, logged: 1, open: 0 })
-    expect(status.stops.map((row) => [row.id, row.minutes, row.missing])).toEqual([
-      ['ps-1', 20, []],
-      ['ps-2', 45, ['reason', 'fix']],
-      ['ps-3', null, []],
+    expect(status.stops.map((row) => [row.id, row.minutes, row.minutesInAll, row.missing])).toEqual([
+      ['ps-1', 20, null, []],
+      ['ps-2', 45, null, ['reason', 'fix']],
+      ['ps-3', null, null, []],
     ])
     expect(status.reasons).toEqual([
       { category: 'not_given', stops: 1, minutes: 45 },
@@ -126,7 +136,47 @@ describe("a day's production status", () => {
   })
 
   it('an old open stop is not the line state now', async () => {
-    const sql = fakeSql({ stops: [stop('ps-1', { status: 'open', stopped_at: at('01:00', '2026-12-03'), ist_date: '2026-12-03', restarted_at: null, minutes: null })] })
+    const sql = fakeSql({ stops: [stop('ps-1', { status: 'open', stopped_at: at('01:00', '2026-12-03'), restarted_at: null, minutes: null })] })
     expect((await productionStatusDay(sql, null, at('16:00'))).now).toMatchObject({ state: 'idle', since: null })
+  })
+
+  it('runs from 07:00 to 07:00, so production past midnight counts for the day it started on', async () => {
+    const sql = fakeSql({
+      stops: [
+        stop('before', { stopped_at: at('06:50'), restarted_at: at('06:55'), minutes: '5' }),
+        stop('morning', { stopped_at: at('07:10'), restarted_at: at('07:30'), minutes: '20' }),
+        // a night stop restarted the next morning: only the time up to 07:00 counts for the day
+        stop('night', { stopped_at: at('01:00', '2026-12-05'), restarted_at: at('10:30', '2026-12-05'), minutes: '570', cause: 'no gas', fix: 'cylinder changed' }),
+        stop('next', { stopped_at: at('07:00', '2026-12-05'), restarted_at: at('07:15', '2026-12-05'), minutes: '15' }),
+      ],
+      reports: [
+        report('r-06', at('06:50'), { delta_kg: '100' }),
+        report('r-23', at('23:00'), { delta_kg: '300' }),
+        report('r-00', at('00:45', '2026-12-05'), { delta_kg: '200', closing: true }),
+        report('r-07', at('07:00', '2026-12-05'), { delta_kg: '50' }),
+      ],
+      runs: [{ status: 'closed', started_at: at('21:45'), closed_at: at('00:45', '2026-12-05') }],
+    })
+    const status = await productionStatusDay(sql, '2026-12-04', at('16:00', '2026-12-05'))
+    expect(status).toMatchObject({ date: '2026-12-04', today: '2026-12-05', now: null })
+    expect(status.reports.map((row) => row.id)).toEqual(['r-23', 'r-00'])
+    expect(status.output).toMatchObject({ kg: 500, reports: 2, lastReportAt: at('00:45', '2026-12-05').toISOString() })
+    expect(status.stops.map((row) => [row.id, row.minutes, row.minutesInAll])).toEqual([
+      ['morning', 20, null],
+      ['night', 360, 570],
+    ])
+    expect(status.stopped).toMatchObject({ count: 2, minutes: 380 })
+    expect(status.reasons).toEqual([{ category: 'power', stops: 2, minutes: 380 }])
+  })
+
+  it('before 07:00 the day shown, and the line state, are still the day before', async () => {
+    const sql = fakeSql({
+      stops: [stop('night', { status: 'open', stopped_at: at('01:00', '2026-12-05'), restarted_at: null, closed_at: null, minutes: null, fix: null, logged_at: null })],
+      runs: [{ status: 'open', started_at: at('21:45'), closed_at: null }],
+    })
+    const status = await productionStatusDay(sql, null, at('02:30', '2026-12-05'))
+    expect(status).toMatchObject({ date: '2026-12-04', today: '2026-12-04' })
+    expect(status.now).toMatchObject({ state: 'stopped', since: at('01:00', '2026-12-05').toISOString() })
+    expect(status.stops[0]).toMatchObject({ id: 'night', status: 'open', minutes: 90, minutesInAll: null })
   })
 })
