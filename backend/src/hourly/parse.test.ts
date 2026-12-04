@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isProductionStart, lineKey, lineLabel, readHourlyReport } from './parse'
+import { allCompleted, completes, isProductionStart, lineKey, lineLabel, readCompletion, readHourlyReport } from './parse'
 
 // Reports as QC posts them in the Tierra - Production group (Jan – Nov 2026).
 
@@ -232,5 +232,49 @@ describe('the run start', () => {
     expect(isProductionStart('Restarted')).toBe(false)
     expect(isProductionStart('P2 production started')).toBe(false)
     expect(isProductionStart('Production stopped')).toBe(false)
+  })
+})
+
+describe('a product posted as completed', () => {
+  it('reads the product and pack size as QC posts it', () => {
+    expect(readCompletion("P3 Let's Try 54g completed")).toEqual({ name: 'letstry', grams: 54 })
+    expect(readCompletion('*P2 - MOM PP 80g completed*')).toEqual({ name: 'mompp', grams: 80 })
+    expect(readCompletion('P1 - Brahmins (Wipro) 150g completed')).toEqual({ name: 'brahminswipro', grams: 150 })
+    // 4 Dec 2026: a photo caption and a reply to the report
+    expect(readCompletion("P3 Let's Try production completed")).toEqual({ name: 'letstry', grams: null })
+    expect(readCompletion("Let's Try production completed")).toEqual({ name: 'letstry', grams: null })
+    expect(readCompletion('Production completed')).toEqual({ name: '', grams: null })
+  })
+
+  it('is not a machine without a product, another stage, a report or a long message', () => {
+    expect(readCompletion('P3 completed')).toBeNull()
+    expect(readCompletion('Peeling completed')).toBeNull()
+    expect(readCompletion('Packing completed')).toBeNull()
+    expect(readCompletion('Cartoning completed for Too Yumm 60g')).toBeNull()
+    expect(readCompletion('Cleaning completed')).toBeNull()
+    expect(readCompletion('Production report from 9:41 am to till now\n54g - 100 pouches = 5.4 kg\nTotal production = 5.4 kg completed')).toBeNull()
+    expect(readCompletion('Production started')).toBeNull()
+    expect(readCompletion("The batch was completed but we still need to recheck the seasoning drum before Let's Try 54g restarts")).toBeNull()
+  })
+
+  it('covers a pack line of the same brand and size', () => {
+    const letsTry = { brand: "Let's try", grams: 54 }
+    expect(completes({ name: 'letstry', grams: 54 }, letsTry)).toBe(true)
+    expect(completes({ name: 'letstry', grams: null }, letsTry)).toBe(true)
+    expect(completes({ name: 'letstry', grams: 60 }, letsTry)).toBe(false)
+    expect(completes({ name: 'tooyummkorean', grams: 60 }, { brand: 'Too Yumm- Korean', grams: 60 })).toBe(true)
+    expect(completes({ name: 'tooyummkorean', grams: 60 }, { brand: 'Too Yumm Salt', grams: 60 })).toBe(false)
+    expect(completes({ name: 'letstry', grams: 54 }, { brand: null, grams: 54 })).toBe(false)
+    expect(completes({ name: '', grams: null }, { brand: null, grams: 54 })).toBe(true)
+  })
+
+  it('takes a short flavour for the only line of that brand and size, and every line must be covered', () => {
+    const salt = [{ brand: 'Too Yumm Salt', grams: 75 }, { brand: "Let's try", grams: 54 }]
+    const cs = readCompletion('P2 Too Yumm CS 75g Completed')!
+    expect(allCompleted(salt, [cs])).toBe(false)
+    expect(allCompleted(salt, [cs, readCompletion("P3 Let's Try 54g completed")!])).toBe(true)
+    // two MoM 55g packs on the line: "MoM PP 55g" is neither
+    expect(allCompleted([{ brand: 'MoM Masala', grams: 55 }, { brand: 'MoM OS', grams: 55 }], [readCompletion('P1 MoM PP 55g Completed')!])).toBe(false)
+    expect(allCompleted([], [readCompletion('Production completed')!])).toBe(false)
   })
 })

@@ -28,7 +28,7 @@ export const GROUP_PROCESSES = [
   {
     id: 'production_hourly',
     label: 'Hourly production reports',
-    description: 'Tierra AI reads the hourly "Production report" posted here and sends each hour\'s output to the hourly output group. From "Production started" (here or in the production incidents group) until a report closes the run ("to 11:45 pm"), a report is due every hour: 65 min with no report, Tierra AI asks here, tagging who posted the last one (again every 65 min, 3 times at most); at 75 min it tags the admin and the manager here.',
+    description: 'Tierra AI reads the hourly "Production report" posted here and sends each hour\'s output to the hourly output group. From "Production started" (here or in the production incidents group) until a report closes the run ("to 11:45 pm"), a report is due every hour: 65 min with no report, Tierra AI asks here, tagging who posted the last one (again every 65 min, 3 times at most); at 75 min it tags the admin and the manager here. Once every product of the latest report is posted as completed ("P3 Let\'s Try 54g completed"), it waits for the next report or "Production started" instead.',
   },
   {
     id: 'production_hourly_report',

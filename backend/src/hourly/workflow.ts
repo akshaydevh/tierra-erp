@@ -11,7 +11,7 @@ import { lidKey } from '../whatsapp/identity'
 import { deliveryAddress, isGroupJid, type IncomingMessage } from '../whatsapp/parse'
 import { phoneDigits } from '../whatsapp/qr'
 import { hourlyText } from './message'
-import { isProductionStart, readHourlyReport, type HourlyReport } from './parse'
+import { allCompleted, completesLine, isProductionStart, lineKey, readCompletion, readHourlyReport, type Completion, type HourlyReport } from './parse'
 import type { HourlyReportRow, HourlyRun, ProductionHourlyStore } from './store'
 
 // Hourly production output (agreed with JP 2026-12-03; Settings → WhatsApp groups):
@@ -71,7 +71,8 @@ async function reportGroups(deps: AgentDeps): Promise<string[]> {
 
 /**
  * Called for every webhook message before the audience check: an hourly report in a production_hourly group, or QC's
- * "Production started" in that group or a production_stops group. Never consumes the message; never throws.
+ * "Production started" or a product's "completed" in that group or a production_stops group. Never consumes the
+ * message; never throws.
  */
 export async function noteHourlyPost(deps: AgentDeps, message: IncomingMessage): Promise<void> {
   const store = deps.productionHourly
@@ -85,7 +86,8 @@ export async function noteHourlyPost(deps: AgentDeps, message: IncomingMessage):
   try {
     const report = readHourlyReport(text)
     const start = !report && isProductionStart(text)
-    if (!report && !start) return
+    const done = !report && !start ? readCompletion(text) : null
+    if (!report && !start && !done) return
     const group = await knownGroup(deps, message.remoteJid)
     const at = messageTime(message.raw) ?? deps.now()
     if (report) {
@@ -93,18 +95,44 @@ export async function noteHourlyPost(deps: AgentDeps, message: IncomingMessage):
       return
     }
     if (!hasProcess(group, 'production_hourly') && !hasProcess(group, 'production_stops')) return
-    for (const jid of await watchGroups(deps)) await noteStart(deps, store, jid, message, at)
+    for (const jid of await watchGroups(deps)) {
+      if (done) await noteCompletion(store, jid, done, at)
+      else await noteStart(deps, store, jid, message, at)
+    }
   } catch (error) {
     console.error('Could not note an hourly production post', error)
   }
 }
 
-/** QC's "Production started": opens a run in the production group unless one is running. */
+/**
+ * QC's "P3 Let's Try 54g completed": noted on the open run. Once every product of the latest report is completed the run
+ * is paused: no ask, no admin/manager message, until the next report or "Production started". In 2026 that was always a
+ * changeover (35 of 955 asks would have waited; the next report came a median 41 min after), never the end of the day.
+ */
+async function noteCompletion(store: ProductionHourlyStore, groupJid: string, done: Completion, at: Date): Promise<void> {
+  const run = await store.latestRun(groupJid)
+  if (!run || run.status !== 'open') return
+  const known = run.completed.some((entry) => entry.name === done.name && entry.grams === done.grams)
+  const completed = known ? run.completed : [...run.completed, done]
+  const report = run.lastReportId ? await store.getReport(run.lastReportId) : null
+  const paused = !done.name || (report !== null && allCompleted(report.lines, completed))
+  await store.saveRun({ ...run, completed, pausedAt: paused ? (run.pausedAt ?? at) : run.pausedAt })
+}
+
+/** QC's "Production started": opens a run in the production group unless one is running; restarts a paused one's clock. */
 async function noteStart(deps: AgentDeps, store: ProductionHourlyStore, groupJid: string, message: IncomingMessage, at: Date): Promise<void> {
   const latest = await store.latestRun(groupJid)
   if (latest && at.getTime() <= latest.startedAt.getTime()) return
   if (latest?.status === 'open') {
-    if (at.getTime() - latest.anchorAt.getTime() < STALE_RUN_MS) return
+    if (at.getTime() - latest.anchorAt.getTime() < STALE_RUN_MS) {
+      // the next product is on the line after a changeover: a report is due an hour from now
+      if (latest.pausedAt && at.getTime() > latest.pausedAt.getTime()) {
+        const resumed: HourlyRun = { ...latest, pausedAt: null, anchorAt: at, asks: 0, escalatedAt: null }
+        await store.saveRun(resumed)
+        await schedule(deps, resumed)
+      }
+      return
+    }
     await store.saveRun({ ...latest, status: 'stale', closedAt: at })
   }
   const run: HourlyRun = {
@@ -122,6 +150,8 @@ async function noteStart(deps: AgentDeps, store: ProductionHourlyStore, groupJid
     asks: 0,
     escalatedAt: null,
     closedAt: null,
+    completed: [],
+    pausedAt: null,
   }
   if (await store.createRun(run)) await schedule(deps, run)
 }
@@ -174,11 +204,25 @@ async function noteReport(
     idempotencyKey: `production-hourly-report:${row.id}`,
     maxAttempts: 3,
   })
-  await moveRun(deps, store, row, startedAt, paired)
+  await moveRun(deps, store, row, startedAt, paired ? (previous as HourlyReportRow) : null)
+}
+
+/** The run's completed products, less any the report shows packing again (more pouches than the report before). */
+function stillCompleted(completed: Completion[], row: HourlyReportRow, previous: HourlyReportRow | null): Completion[] {
+  if (!previous) return completed
+  const before = new Map(previous.lines.map((line) => [lineKey(line), line.pouches]))
+  return completed.filter((done) => !row.lines.some((line) => completesLine(done, line, row.lines) && line.pouches > (before.get(lineKey(line)) ?? 0)))
 }
 
 /** The report restarts the run's clock (and closes the run when its header does); the first report opens a run. */
-async function moveRun(deps: AgentDeps, store: ProductionHourlyStore, row: HourlyReportRow, startedAt: Date | null, paired: boolean): Promise<void> {
+async function moveRun(
+  deps: AgentDeps,
+  store: ProductionHourlyStore,
+  row: HourlyReportRow,
+  startedAt: Date | null,
+  previous: HourlyReportRow | null,
+): Promise<void> {
+  const paired = previous !== null
   const at = row.postedAt
   let run = await store.latestRun(row.groupJid)
   if (run?.status === 'open' && at.getTime() - run.anchorAt.getTime() >= STALE_RUN_MS) {
@@ -204,14 +248,20 @@ async function moveRun(deps: AgentDeps, store: ProductionHourlyStore, row: Hourl
       asks: 0,
       escalatedAt: null,
       closedAt: null,
+      completed: [],
+      pausedAt: null,
     }
     if (!(await store.createRun(opened))) return
     run = opened
   }
   // a report that came in late (an older post) does not move the clock back
   if (at.getTime() < run.anchorAt.getTime()) return
+  // still paused when the report shows only completed products (their final figures); a new product ends the pause
+  const completed = stillCompleted(run.completed, row, previous)
   const moved: HourlyRun = {
     ...run,
+    completed,
+    pausedAt: allCompleted(row.lines, completed) ? (run.pausedAt ?? at) : null,
     anchorAt: at,
     lastReportId: row.id,
     lastReporterJid: row.senderJid,
@@ -307,6 +357,8 @@ async function waitingRun(deps: AgentDeps, runId: string, anchor: string): Promi
   const store = deps.productionHourly
   const run = await store?.getRun(runId)
   if (!store || !run || run.status !== 'open' || run.anchorAt.toISOString() !== anchor) return null
+  // every product is completed: a changeover (or the end), nothing to report until the next product runs
+  if (run.pausedAt) return null
   if (deps.now().getTime() - run.anchorAt.getTime() >= STALE_RUN_MS) {
     await store.saveRun({ ...run, status: 'stale', closedAt: deps.now() })
     return null

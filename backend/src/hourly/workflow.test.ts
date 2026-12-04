@@ -314,6 +314,69 @@ describe('hourly production output', () => {
   })
 })
 
+// 4 Dec 2026 as posted: Let's Try ran from 09:41, finished at 16:58, then Too Yumm Korean went on the line
+const LETS_TRY = (pouches: number, kg: number) =>
+  `*Production report from 09:41 am to till now*\n\nLet's try\n\n54g -  ${pouches}  pouches = ${kg} kg\n\n#Bulkbag - 0 bag  (Approx.12 kg)\n\n*Total production = ${kg} kg*\n\nMachine count may vary due to power failure`
+const WITH_KOREAN = `*Production report from 09:41 am to till now*\n\nLet's try\n\n54g -  28634  pouches = 1546.24 kg\n\nToo Yumm Korean\n\n60g - 2330 pouches = 139.8 kg\n\n#Bulkbag - 5 bags = 60 kg\n\n*Total production = 1746.04 kg*`
+const day4 = (time: string) => new Date(`2026-12-04T${time}:00+05:30`)
+
+describe('a product posted as completed', () => {
+  it('pauses the asks once every product of the latest report is completed, until the next report', async () => {
+    const ctx = await setup({ participants: [{ lid: null, phoneJid: `${ADMIN_PHONE}@s.whatsapp.net` }, { lid: null, phoneJid: `${MANAGER_PHONE}@s.whatsapp.net` }] })
+    await say(ctx, LETS_TRY(24000, 1368.54), day4('15:47'))
+    await say(ctx, LETS_TRY(28634, 1546.24), day4('16:57'))
+    // the photo caption and the reply to the report, as posted
+    await say(ctx, "P3 Let's Try production completed", day4('16:58'))
+    await say(ctx, "Let's Try production completed", day4('16:58'))
+    await settle(ctx, day4('19:10'))
+    expect(to(ctx, PRODUCTION)).toHaveLength(0)
+    expect(to(ctx, ADMIN_PHONE)).toHaveLength(0)
+    expect([...ctx.hourly.runs.values()][0]).toMatchObject({ status: 'open', pausedAt: day4('16:58'), completed: [{ name: 'letstry', grams: null }] })
+
+    // the next product's first report ends the pause: a report is due 65 min after it
+    await say(ctx, WITH_KOREAN, day4('19:14'))
+    await settle(ctx, day4('20:18'))
+    expect(to(ctx, PRODUCTION)).toHaveLength(0)
+    await settle(ctx, day4('20:20'))
+    expect(to(ctx, PRODUCTION)).toHaveLength(1)
+    expect(to(ctx, PRODUCTION)[0]!.text).toContain('The last production report was at 19:14')
+  })
+
+  it('does not pause while another product of the report is still running', async () => {
+    const ctx = await setup()
+    await say(ctx, WITH_KOREAN, day4('19:14'))
+    await say(ctx, "P3 Let's Try 54g completed", day4('19:20'))
+    await settle(ctx, day4('20:20'))
+    expect(to(ctx, PRODUCTION)).toHaveLength(1)
+    expect([...ctx.hourly.runs.values()][0]!.pausedAt).toBeNull()
+  })
+
+  it('stays paused through a report of the completed products only; "Production started" restarts the clock', async () => {
+    const ctx = await setup()
+    await say(ctx, LETS_TRY(28634, 1546.24), day4('16:57'))
+    await say(ctx, "P3 Let's Try 54g completed", day4('16:58'))
+    // the final figures, posted after the completion
+    await say(ctx, LETS_TRY(28634, 1546.24).replace('till now', 'till now '), day4('17:05'))
+    await settle(ctx, day4('18:30'))
+    expect(to(ctx, PRODUCTION)).toHaveLength(0)
+    await say(ctx, 'Production started', day4('18:40'), { remoteJid: QC })
+    await settle(ctx, day4('19:44'))
+    expect(to(ctx, PRODUCTION)).toHaveLength(0)
+    await settle(ctx, day4('19:46'))
+    expect(to(ctx, PRODUCTION)).toHaveLength(1)
+  })
+
+  it('a product packing again after its completion is running again', async () => {
+    const ctx = await setup()
+    await say(ctx, LETS_TRY(28000, 1512), day4('16:00'))
+    await say(ctx, "P3 Let's Try 54g completed", day4('16:30'))
+    await say(ctx, LETS_TRY(29500, 1593), day4('17:00'))
+    expect([...ctx.hourly.runs.values()][0]).toMatchObject({ pausedAt: null, completed: [] })
+    await settle(ctx, day4('18:06'))
+    expect(to(ctx, PRODUCTION)).toHaveLength(1)
+  })
+})
+
 describe('the run start time from the header', () => {
   it('is that time on the post\'s day, or the day before for a run past midnight', () => {
     expect(fromTime({ fromMinutes: 9 * 60 + 45 }, new Date('2026-11-19T11:18:00+05:30'))).toEqual(new Date('2026-11-19T09:45:00+05:30'))

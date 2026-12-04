@@ -238,6 +238,65 @@ export function lineLabel(line: Pick<ReportLine, 'brand' | 'grams' | 'variant'>)
   return [line.brand, `${line.grams}g`, line.variant].filter(Boolean).join(' ')
 }
 
+/** A product finished on the line: "P3 Let's Try 54g completed"; an empty name is the whole line ("Production completed"). */
+export type Completion = { name: string; grams: number | null }
+
+const letters = (value: string) => value.toLowerCase().replace(/[^a-z]/g, '')
+const PACK = /(\d+(?:\.\d+)?)\s*(?:g|gm|gms|grams?)\b/i
+/** Other stages that also "complete"; the peeling shed's "peeling completed" belongs to the peeling brief. */
+const OTHER_STAGE = /\b(?:packing|packaging|cartoning|peeling|frying|slicing|cleaning|loading|dispatch|unloading)\b/i
+
+/**
+ * QC's post that a product is done, or null. In 2026 it reads "P3 Let's Try 54g completed" / "P2 - MOM PP 80g
+ * completed" (895 posts, one per packing machine and product); on 2026-12-04 "Let's Try production completed".
+ */
+export function readCompletion(raw: string | null | undefined): Completion | null {
+  const text = clean(raw ?? '').replace(/\s+/g, ' ').trim()
+  if (!text || text.length > 80 || !/\bcompleted?\b/i.test(text) || HEADER.test(text) || OTHER_STAGE.test(text)) return null
+  const machine = /^p\s?[1-4]\b/i.test(text)
+  const pack = text.match(PACK)
+  if (!machine && !pack && !/\bproduction\b/i.test(text)) return null
+  const name = letters(
+    text
+      .replace(/^p\s?[1-4]\b/i, ' ')
+      .replace(new RegExp(PACK.source, 'gi'), ' ')
+      .replace(/\b(?:production|completed?|is|has|been|the|now|today)\b/gi, ' '),
+  )
+  // "P3 completed" is one machine, not the whole line: without a product it says nothing about the run
+  if (machine && !name) return null
+  return { name, grams: pack ? Number(pack[1]) : null }
+}
+
+/** Whether a completion covers a pack line of the report: its brand (letters only, either way round) and size. */
+export function completes(done: Completion, line: Pick<ReportLine, 'brand' | 'grams'>): boolean {
+  if (!done.name) return true
+  const brand = letters(line.brand ?? '')
+  if (brand.length < 3) return false
+  if (done.grams !== null && done.grams !== line.grams) return false
+  return brand.includes(done.name) || done.name.includes(brand)
+}
+
+/** The brand's first word, letters only: "Too Yumm Salt" → "too", "Let's try" → "lets", "MoM Masala" → "mom". */
+const family = (brand: string | null) => letters((brand ?? '').trim().split(/\s+/)[0] ?? '')
+
+/**
+ * Whether a completion is about this pack line of the report: by brand and size, or, when QC shortens the flavour
+ * ("Too Yumm CS 75g" for "Too Yumm Salt 75g", "Brahmins (wipro) 50g" for "Brahmins Salted 50g"), the only line of
+ * that brand and size. Two candidates ("MoM PP 55g" with MoM Masala and MoM OS 55g on the line) match neither.
+ */
+export function completesLine(done: Completion, line: Pick<ReportLine, 'brand' | 'grams'>, lines: Array<Pick<ReportLine, 'brand' | 'grams'>>): boolean {
+  if (completes(done, line)) return true
+  if (done.grams === null || line.grams !== done.grams) return false
+  const head = family(line.brand)
+  if (head.length < 3 || !done.name.startsWith(head)) return false
+  return lines.filter((other) => other.grams === done.grams && family(other.brand) === head).length === 1
+}
+
+/** Every pack line of the report is a product QC has posted as completed (a report with no lines is not). */
+export function allCompleted(lines: Array<Pick<ReportLine, 'brand' | 'grams'>>, completed: Completion[]): boolean {
+  return lines.length > 0 && lines.every((line) => completed.some((done) => completesLine(done, line, lines)))
+}
+
 const STARTED = /\bproduction\s+(?:is\s+|has\s+)?started\b/i
 const NOT_START = /\b(?:re-?started|resumed)\b|\b(?:p\s?[1-4]|packing|packaging)\b/i
 

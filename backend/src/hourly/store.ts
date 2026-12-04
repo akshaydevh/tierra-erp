@@ -1,5 +1,5 @@
 import type postgres from 'postgres'
-import type { BulkReason, ReportLine } from './parse'
+import type { BulkReason, Completion, ReportLine } from './parse'
 
 // Hourly production reports and the runs they belong to (migration 0024). Postgres in the app; in memory for tests.
 
@@ -57,6 +57,10 @@ export type HourlyRun = {
   /** When the admin and manager were told since the anchor. */
   escalatedAt: Date | null
   closedAt: Date | null
+  /** Products QC posted as completed in this run ("P3 Let's Try 54g completed"), migration 0028. */
+  completed: Completion[]
+  /** Set while every product of the latest report is completed (a changeover, or the end): no asks until the next report or "Production started". */
+  pausedAt: Date | null
 }
 
 export interface ProductionHourlyStore {
@@ -126,6 +130,8 @@ function runFromRow(row: Record<string, unknown>): HourlyRun {
     asks: Number(row.asks ?? 0),
     escalatedAt: time(row.escalated_at),
     closedAt: time(row.closed_at),
+    completed: listFrom<Completion>(row.completed),
+    pausedAt: time(row.paused_at),
   }
 }
 
@@ -164,11 +170,11 @@ export class PgProductionHourlyStore implements ProductionHourlyStore {
     const rows = await this.sql`
       insert into production_hourly_runs
         (id, group_jid, ist_date, status, started_at, start_source, start_message_id, anchor_at, last_report_id,
-         last_reporter_jid, last_reporter_name, asks, escalated_at, closed_at)
+         last_reporter_jid, last_reporter_name, asks, escalated_at, closed_at, completed, paused_at)
       values (${run.id}, ${run.groupJid}, ${run.istDate}, ${run.status}, ${iso(run.startedAt)}::timestamptz,
         ${run.startSource}, ${run.startMessageId}, ${iso(run.anchorAt)}::timestamptz, ${run.lastReportId},
         ${run.lastReporterJid}, ${run.lastReporterName}, ${run.asks}, ${iso(run.escalatedAt)}::timestamptz,
-        ${iso(run.closedAt)}::timestamptz)
+        ${iso(run.closedAt)}::timestamptz, ${JSON.stringify(run.completed)}::text::jsonb, ${iso(run.pausedAt)}::timestamptz)
       on conflict do nothing
       returning id`
     return rows.length > 0
@@ -180,6 +186,7 @@ export class PgProductionHourlyStore implements ProductionHourlyStore {
         status = ${run.status}, anchor_at = ${iso(run.anchorAt)}::timestamptz, last_report_id = ${run.lastReportId},
         last_reporter_jid = ${run.lastReporterJid}, last_reporter_name = ${run.lastReporterName}, asks = ${run.asks},
         escalated_at = ${iso(run.escalatedAt)}::timestamptz, closed_at = ${iso(run.closedAt)}::timestamptz,
+        completed = ${JSON.stringify(run.completed)}::text::jsonb, paused_at = ${iso(run.pausedAt)}::timestamptz,
         updated_at = now()
       where id = ${run.id}`
   }

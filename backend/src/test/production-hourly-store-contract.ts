@@ -48,6 +48,8 @@ export function runRow(id: string, minute: number, overrides: Partial<HourlyRun>
     asks: 0,
     escalatedAt: null,
     closedAt: null,
+    completed: [],
+    pausedAt: null,
     ...overrides,
   }
 }
@@ -114,6 +116,11 @@ export async function productionHourlyStoreContract(store: ProductionHourlyStore
     escalatedAt: at(165),
     status: 'closed',
     closedAt: at(170),
+    completed: [
+      { name: 'letstry', grams: 54 },
+      { name: '', grams: null },
+    ],
+    pausedAt: at(100),
   })
   await store.saveRun(moved)
   expect(await store.getRun('run-1')).toEqual(moved)
