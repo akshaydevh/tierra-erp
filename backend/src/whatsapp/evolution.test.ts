@@ -159,6 +159,21 @@ describe('HttpEvolution', () => {
     await expect(new HttpEvolution(env).fetchAllGroups()).rejects.toThrow('502')
   })
 
+  it("says what the gateway answered when it refuses a call, on one line and cut short", async () => {
+    const answer = JSON.stringify({ status: 500, error: 'Internal Server Error', response: { message: ['rate-overlimit'] } }, null, 2)
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(answer, { status: 500 })))
+    await expect(new HttpEvolution(env).fetchAllGroups()).rejects.toThrow(
+      'Evolution /group/fetchAllGroups/tierra?getParticipants=false failed (500): { "status": 500, "error": "Internal Server Error", "response": { "message": [ "rate-overlimit" ] } }',
+    )
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('x'.repeat(1000), { status: 500 })))
+    const error = await new HttpEvolution(env).fetchAllGroups().catch((cause: Error) => cause)
+    expect(error.message).toBe(`Evolution /group/fetchAllGroups/tierra?getParticipants=false failed (500): ${'x'.repeat(300)}…`)
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('', { status: 503 })))
+    await expect(new HttpEvolution(env).deleteInstance()).rejects.toThrow(/^Evolution delete failed \(503\)$/)
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('instance busy', { status: 500 })))
+    await expect(new HttpEvolution(env).deleteInstance()).rejects.toThrow('Evolution delete failed (500): instance busy')
+  })
+
   it('gives up on a slow gateway: 20 s for a call, 60 s for media', async () => {
     const timeout = vi.spyOn(AbortSignal, 'timeout')
     const signals: Array<AbortSignal | null | undefined> = []

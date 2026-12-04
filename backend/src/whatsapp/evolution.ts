@@ -4,6 +4,14 @@ import { ownerPhoneFromInstances, qrFromPayload } from './qr'
 export const INSTANCE_NAME = 'tierra'
 const REQUEST_TIMEOUT_MS = 20_000
 const MEDIA_TIMEOUT_MS = 60_000
+const ERROR_BODY_CHARS = 300
+
+/** What the gateway said when it refused a call, on one line and cut short, so a logged failure says why. */
+function gatewayReason(body: string): string {
+  const flat = body.replace(/\s+/g, ' ').trim()
+  if (!flat) return ''
+  return `: ${flat.length > ERROR_BODY_CHARS ? `${flat.slice(0, ERROR_BODY_CHARS)}…` : flat}`
+}
 
 export type DownloadedMedia = {
   base64: string
@@ -151,7 +159,7 @@ export class HttpEvolution implements EvolutionClient {
     })
     const text = await response.text()
     if (!response.ok) {
-      throw new Error(`Evolution ${path} failed (${response.status})`)
+      throw new Error(`Evolution ${path} failed (${response.status})${gatewayReason(text)}`)
     }
     return text ? (JSON.parse(text) as unknown) : {}
   }
@@ -166,7 +174,10 @@ export class HttpEvolution implements EvolutionClient {
       },
     )
     if (response.status === 404) return
-    if (!response.ok) throw new Error(`Evolution delete failed (${response.status})`)
+    if (!response.ok) {
+      const body = await response.text().catch(() => '')
+      throw new Error(`Evolution delete failed (${response.status})${gatewayReason(body)}`)
+    }
   }
 
   async createInstance(): Promise<{ qrBase64: string | null }> {

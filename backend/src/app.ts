@@ -816,7 +816,8 @@ export function createApp(deps: AppDeps) {
     const report = await generateDailyReport(deps, { date, userId: user.id })
     try {
       await sendReportTo(deps, dmAddress(phone), report)
-    } catch {
+    } catch (cause) {
+      console.error(`Could not send the report for ${date} over WhatsApp`, cause)
       return c.json({ error: 'WhatsApp gateway is unavailable' }, 502)
     }
     return c.json({ sent: true, version: report.record.version, message: `Sent the report for ${date} to your WhatsApp.` })
@@ -1312,7 +1313,8 @@ export function createApp(deps: AppDeps) {
     let error: string | null = null
     try {
       live = await deps.evolution.fetchAllGroups()
-    } catch {
+    } catch (cause) {
+      console.error('Could not list WhatsApp groups for Settings; showing the saved ones', cause)
       error = 'WhatsApp gateway is unavailable'
     }
     const groups = [
@@ -1500,7 +1502,8 @@ export function createApp(deps: AppDeps) {
         phoneNumber: null,
       })
       return c.json({ connection: publicConnection(connection) })
-    } catch {
+    } catch (cause) {
+      console.error('Could not start WhatsApp pairing', cause)
       return c.json({ error: 'WhatsApp gateway is unavailable' }, 502)
     }
   })
@@ -1511,7 +1514,8 @@ export function createApp(deps: AppDeps) {
     if (user.role !== 'admin') return c.json({ error: 'Only an admin can disconnect WhatsApp' }, 403)
     try {
       await deps.evolution.deleteInstance()
-    } catch {
+    } catch (cause) {
+      console.error('Could not disconnect WhatsApp', cause)
       return c.json({ error: 'WhatsApp gateway is unavailable' }, 502)
     }
     const connection = await deps.store.saveWhatsapp({
