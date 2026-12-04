@@ -223,53 +223,61 @@ describe('the daily peeling report', () => {
   const person = (name: string, infeedKg: number, firstAt: string, categoryId: string | null): PeelingPerson => ({
     name, cardNo: null, count: 10, firstAt, lastAt: firstAt, categoryId, infeedKg, wasteKg: 0, stemKg: 0, unmaturedKg: 0, otherKg: 0,
   })
-  const whole = (overrides: Partial<PeelingDay> = {}): PeelingDay & { date: string } => ({
-    ...day([category('c1', 'Male', 820.5, 1), category('c2', 'Female', 1525.14, 2), category(null, 'Not in a category', 0, 0)]),
-    count: 1240,
-    lastWeighedAt: '2026-11-30T12:44:00.000Z',
-    products: [{ product: 'Ripened', kind: 'other', count: 2, kg: 4 }],
+  // 3 Dec 2026, as JP laid it out on 4 Dec: 32 peelers, 5 men and 27 women
+  const dec3 = (overrides: Partial<PeelingDay> = {}): PeelingDay & { date: string } => ({
+    date: '2026-12-03', firstDay: '2026-11-01', lastDay: '2026-12-03', count: 733, lastWeighedAt: '2026-12-03T17:54:00+05:30',
+    infeedKg: 7612.9, wasteKg: 4233.5, stemKg: 797.6, unmaturedKg: 0, otherKg: 295.6,
+    products: [{ product: 'Ripened', kind: 'other', count: 20, kg: 295.6 }], hours: [], reader: null,
     people: [
-      person('Ravi', 820.5, '2026-11-30T02:35:00.000Z', 'c1'),
-      person('Anitha', 800, '2026-11-30T02:41:00.000Z', 'c2'),
-      person('Mini', 725.14, '2026-11-30T02:50:00.000Z', 'c2'),
       // the stem bin, weighed first: it opens the day but peels nothing
-      person('Stem', 0, '2026-11-30T02:31:00.000Z', null),
+      person('Stem', 0, '2026-12-03T09:33:00+05:30', null),
+      ...Array.from({ length: 32 }, (_, index) => person(`Peeler ${index + 1}`, 100, '2026-12-03T09:40:00+05:30', index < 5 ? 'm' : 'f')),
     ],
+    categories: [category('m', 'Male', 2200.6, 5), category('f', 'Female', 5412.4, 27), category(null, 'Not in a category', 0, 0)],
     ...overrides,
   })
 
-  it('gives the whole day: when weighing ran, the brief\'s table with ripened fruit, and how many peeled', () => {
-    expect(dayReportText(whole())).toBe(
+  it('gives what was received, stem off the top, and the rest as shares of what is left, with the yield and the peelers', () => {
+    expect(dayReportText(dec3())).toBe(
       [
-        '*Daily Peeling Report* · 30/11/26',
-        '🕒 Weighed 8:01 AM – 6:14 PM · 1,240 weighments',
-        '',
-        '🍌 Infeed: *2,345.6 kg*',
-        '',
+        '*Daily peeling report*',
+        '📅 3 Dec · 9:33 AM – 5:54 PM',
+        '🍌 *Infeed: 7,612.9 kg*',
+        // 7,612.9 ÷ (12,939.6 − 797.6)
+        '📈 *Yield: 62.7%* (excl. stem)',
         '```',
-        // 1,234.5 ÷ (2,345.6 + 1,234.5 + 210.0 + 12.3): wastage by net weight
-        '🗑️ Peel waste  1,234.5 kg  32.5%',
-        '🌿 Stem          210.0 kg   5.5%',
-        '🌱 Unmatured      12.3 kg   0.3%',
-        // not part of the wastage by net weight
-        '🍂 Ripened         4.0 kg',
-        '',
+        '                   kg      %',
+        'Received     12,939.6',
+        'Stem            797.6   6.2%',
+        'Excl. stem   12,142.0   100%',
+        ' Infeed       7,612.9  62.7%',
+        ' Peel         4,233.5  34.9%',
+        ' Ripened        295.6   2.4%',
+        ' Unmatured        0.0   0.0%',
+        'Peelers (32)',
         // shares of the infeed
-        '👨 Male          820.5 kg  35.0%',
-        '👩 Female      1,525.1 kg  65.0%',
+        ' Male (5)     2,200.6  28.9%',
+        ' Female (27)  5,412.4  71.1%',
         '```',
-        '👥 3 peelers · Male 1 · Female 2',
+        // the infeed over the 8 h 21 min from the first weighment to the last
+        '⚡ 911.7 kg/hr · ⚖️ 733 weighments',
       ].join('\n'),
     )
   })
 
-  it('says when it is an update, and leaves out what the day did not have', () => {
-    const text = dayReportText(whole({ otherKg: 0, products: [], categories: [] }), true)
-    expect(text.split('\n')[0]).toBe('*Daily Peeling Report* (updated) · 30/11/26')
-    expect(text).not.toMatch(/Ripened|Other/)
-    expect(text).toContain('👨 Male                 —\n👩 Female               —\n```\n👥 3 peelers')
-    expect(text.endsWith('👥 3 peelers')).toBe(true)
-    // something outside the known kinds that is not ripened fruit is "Other"
-    expect(dayReportText(whole({ products: [{ product: 'Rejected', kind: 'other', count: 1, kg: 4 }] }))).toContain('\n🍂 Other           4.0 kg\n')
+  it('says when it is an update, and copes with no male / female categories and other weighings', () => {
+    const text = dayReportText(dec3({ categories: [], otherKg: 0, products: [] }), true)
+    expect(text.split('\n')[0]).toBe('*Daily peeling report* (updated)')
+    expect(text).toContain('\n Ripened          0.0   0.0%\n')
+    expect(text).toContain('\nPeelers (32)\n Male               —\n Female             —\n```')
+    // something weighed that is not ripened fruit
+    expect(dayReportText(dec3({ products: [{ product: 'Rejected', kind: 'other', count: 1, kg: 295.6 }] }))).toContain('\n Other          295.6   2.4%\n')
+  })
+
+  it('leaves out the yield and the rate when there is nothing to work them from', () => {
+    const one = dayReportText(dec3({ infeedKg: 0, wasteKg: 0, stemKg: 0, otherKg: 0, count: 1, people: [person('Stem', 0, '2026-12-03T17:54:00+05:30', null)] }))
+    expect(one).not.toMatch(/Yield|kg\/hr/)
+    expect(one.endsWith('```\n⚖️ 1 weighment')).toBe(true)
   })
 })
+

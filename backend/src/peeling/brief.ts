@@ -169,10 +169,10 @@ export function briefText(figures: BriefFigures, at: Date, previous: BriefFigure
   ].join('\n')
 }
 
-/** "Ripened" when every product outside infeed, peel waste, stem and unmatured is ripened fruit; else "Other". */
+/** "Ripened" unless something weighed outside infeed, peel waste, stem and unmatured is not ripened fruit ("Other"). */
 function otherLabel(day: PeelingDay): string {
   const others = day.products.filter((product) => product.kind === 'other' && product.kg !== 0)
-  return others.length && others.every((product) => /ripen|riph/i.test(product.product)) ? 'Ripened' : 'Other'
+  return others.every((product) => /ripen|riph/i.test(product.product)) ? 'Ripened' : 'Other'
 }
 
 function peelersOf(categories: PeelingCategoryDay[], pattern: RegExp): number | null {
@@ -182,44 +182,75 @@ function peelersOf(categories: PeelingCategoryDay[], pattern: RegExp): number | 
 
 const count = (value: number) => new Intl.NumberFormat('en-IN').format(value)
 
+/** 3 Dec */
+function dayMonth(isoDay: string): string {
+  return new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(new Date(`${isoDay}T00:00:00Z`))
+}
+
+/** 12,939.6: a weight in the report's table, where the column head says kg. */
+const weight = (value: number) => new Intl.NumberFormat('en-IN', { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(value)
+
 /**
- * The day's peeling report, posted once the weighing PC has been off for a while (workflows/peeling-report.ts): the
- * brief's table for the whole day, with when weighing ran, how many weighments, ripened fruit, and how many peelers.
- * `updated`: the group already got a report for the day (the PC came back on and more was weighed).
+ * The report's table under a "kg  %" head, for a monospace block: labels padded, weights and shares right-aligned.
+ * A row with no weight is a heading ("Peelers (32)"); a leading space in a label shows it is part of the row above.
+ */
+function reportTable(rows: Array<[label: string, kg: string, share: string]>): string {
+  const weighed = rows.filter((row) => row[1])
+  // never narrower than in JP's layout (" Female (27)"), so "Excl. stem" keeps its gap when there are no peeler groups
+  const label = Math.max(12, ...weighed.map((row) => row[0].length))
+  const kgWidth = Math.max(2, ...weighed.map((row) => row[1].length))
+  const pctWidth = Math.max(1, ...weighed.map((row) => row[2].length))
+  const line = ([name, kg, share]: [string, string, string]) =>
+    kg ? `${name.padEnd(label)} ${kg.padStart(kgWidth)}${share ? `  ${share.padStart(pctWidth)}` : ''}` : name
+  return [`${' '.repeat(label)} ${'kg'.padStart(kgWidth)}  ${'%'.padStart(pctWidth)}`, ...rows.map(line)].join('\n')
+}
+
+/**
+ * The day's peeling report (workflows/peeling-report.ts: when peeling is said done, and 15 minutes after the weighing PC
+ * goes off), laid out as JP gave it on 2026-12-04. Everything weighed is "Received"; stem comes off first (its share of
+ * Received), and infeed, peel, ripened and unmatured are shares of what is left ("Excl. stem"). The yield is the infeed's
+ * share of that. Male / Female are shares of the infeed, with how many of each peeled, and kg/hr is the infeed over
+ * the hours from the first weighment to the last. `updated`: the group already got a report for the day.
  */
 export function dayReportText(day: PeelingDay & { date: string }, updated = false): string {
   const figures = briefFigures(day)
-  const total = totalIn(figures)
-  const loss = (icon: string, name: string, value: number): Row => [icon, name, kg(value), share(value, total)]
-  const peeler = (icon: string, name: string, value: number | null): Row =>
-    value === null ? [icon, name, '—', ''] : [icon, name, kg(value), share(value, figures.infeedKg)]
+  const [infeed, peel, stem, ripened, unmatured] = [day.infeedKg, day.wasteKg, day.stemKg, day.otherKg, day.unmaturedKg].map(tenth)
+  const received = tenth(infeed + peel + stem + ripened + unmatured)
+  const exclStem = tenth(received - stem)
   const firstAt = day.people.reduce<string | null>((first, person) => (person.firstAt && (!first || person.firstAt < first) ? person.firstAt : first), null)
-  const hours = firstAt && day.lastWeighedAt ? `${briefTime(new Date(firstAt))} – ${briefTime(new Date(day.lastWeighedAt))}` : null
+  const lastAt = day.lastWeighedAt
+  const span = firstAt && lastAt ? `${briefTime(new Date(firstAt))} – ${briefTime(new Date(lastAt))}` : null
+  const hours = firstAt && lastAt ? (new Date(lastAt).getTime() - new Date(firstAt).getTime()) / 3_600_000 : 0
+  const yieldPct = pct(infeed, exclStem)
+  const ofKept = (value: number) => share(value, exclStem)
+  const peeler = (name: string, people: number | null, kg: number | null): [string, string, string] => [
+    people === null ? ` ${name}` : ` ${name} (${people})`,
+    kg === null ? '—' : weight(kg),
+    kg === null ? '' : share(kg, infeed),
+  ]
   const lines = [
-    `*Daily Peeling Report*${updated ? ' (updated)' : ''} · ${briefShortDate(figures.date)}`,
-    [hours ? `🕒 Weighed ${hours}` : null, `${count(day.count)} weighment${day.count === 1 ? '' : 's'}`].filter(Boolean).join(' · '),
-    '',
-    `${ICON.infeed} Infeed: *${kg(figures.infeedKg)}*`,
-    '',
+    `*Daily peeling report*${updated ? ' (updated)' : ''}`,
+    `📅 ${[dayMonth(figures.date), span].filter(Boolean).join(' · ')}`,
+    `${ICON.infeed} *Infeed: ${kg(infeed)}*`,
+  ]
+  if (yieldPct !== null) lines.push(`📈 *Yield: ${yieldPct.toFixed(1)}%* (excl. stem)`)
+  lines.push(
     '```',
-    table([
-      loss(ICON.waste, 'Peel waste', figures.wasteKg),
-      loss(ICON.stem, 'Stem', figures.stemKg),
-      loss(ICON.unmatured, 'Unmatured', figures.unmaturedKg),
-      // not part of the wastage by net weight: its weight alone
-      ...(tenth(day.otherKg) !== 0 ? [[ICON.other, otherLabel(day), kg(day.otherKg), ''] as Row] : []),
-      null,
-      peeler(ICON.male, 'Male', figures.maleKg),
-      peeler(ICON.female, 'Female', figures.femaleKg),
+    reportTable([
+      ['Received', weight(received), ''],
+      ['Stem', weight(stem), share(stem, received)],
+      ['Excl. stem', weight(exclStem), exclStem > 0 ? '100%' : ''],
+      [' Infeed', weight(infeed), ofKept(infeed)],
+      [' Peel', weight(peel), ofKept(peel)],
+      [` ${otherLabel(day)}`, weight(ripened), ofKept(ripened)],
+      [' Unmatured', weight(unmatured), ofKept(unmatured)],
+      [`Peelers (${day.people.filter((person) => person.infeedKg > 0).length})`, '', ''],
+      peeler('Male', peelersOf(day.categories, MALE), figures.maleKg),
+      peeler('Female', peelersOf(day.categories, FEMALE), figures.femaleKg),
     ]),
     '```',
-  ]
-  const peelers = day.people.filter((person) => person.infeedKg > 0).length
-  if (peelers) {
-    const split = [['Male', peelersOf(day.categories, MALE)], ['Female', peelersOf(day.categories, FEMALE)]] as const
-    const by = split.filter(([, value]) => value !== null).map(([name, value]) => `${name} ${value}`)
-    lines.push(`👥 ${peelers} peeler${peelers === 1 ? '' : 's'}${by.length ? ` · ${by.join(' · ')}` : ''}`)
-  }
+    [hours > 0 ? `⚡ ${weight(infeed / hours)} kg/hr` : null, `⚖️ ${count(day.count)} weighment${day.count === 1 ? '' : 's'}`].filter(Boolean).join(' · '),
+  )
   return lines.join('\n')
 }
 

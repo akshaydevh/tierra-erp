@@ -126,8 +126,8 @@ describe('the daily peeling report', () => {
     await work()
     expect(queued.map((job) => job.kind)).toEqual([JOB_PEELING_REPORT, JOB_PEELING_REPORT_SEND])
     expect(sent.map((message) => message.number)).toEqual([ADMIN])
-    expect(sent[0]!.text).toContain('*Daily Peeling Report* · 3/12/26\n🕒 Weighed 8:02 AM – 6:14 PM · 900 weighments\n\n🍌 Infeed: *2,604.2 kg*')
-    expect(sent[0]!.text).toContain('👥 1 peeler')
+    expect(sent[0]!.text).toContain('*Daily peeling report*\n📅 3 Dec · 8:02 AM – 6:14 PM\n🍌 *Infeed: 2,604.2 kg*\n')
+    expect(sent[0]!.text).toContain('\nPeelers (1)\n')
     expect(await store.findMessage('out-1')).toMatchObject({ purpose: 'peeling_report', subjectId: '2026-12-03|2604.2|578.2|77.8|0.0|-|-' })
 
     // the PC comes back on, 40 kg more is peeled, and it goes off again
@@ -138,7 +138,7 @@ describe('the daily peeling report', () => {
     expect(await peelingReportTick(deps)).toBe(true)
     await work()
     expect(sent).toHaveLength(2)
-    expect(sent[1]!.text).toContain('*Daily Peeling Report* (updated) · 3/12/26\n🕒 Weighed 8:02 AM – 7:02 PM')
+    expect(sent[1]!.text).toContain('*Daily peeling report* (updated)\n📅 3 Dec · 8:02 AM – 7:02 PM\n')
 
     // a send retried after it went through posts nothing new
     await runPeelingReportJob(deps, JOB_PEELING_REPORT_SEND, { ...(queued.at(-1)!.payload as object), jid: ADMIN })
@@ -156,7 +156,7 @@ describe('the daily peeling report', () => {
     await work()
     // every group that takes the peeling brief gets it; Qc Dept, by default, does not
     expect(sent.map((message) => message.number)).toEqual([ADMIN])
-    expect(sent[0]!.text).toContain('*Daily Peeling Report* · 3/12/26\n')
+    expect(sent[0]!.text).toContain('*Daily peeling report*\n📅 3 Dec · ')
 
     // the PC goes off 4 minutes later with nothing more weighed: no second report
     plant.pc = 'off'
