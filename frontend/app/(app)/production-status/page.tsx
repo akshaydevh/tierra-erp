@@ -8,11 +8,12 @@ import { StatusPill } from '@/components/status-pill'
 import { api } from '@/lib/api'
 import { addDays, day, dayShort, isIsoDay, istDay, num, time } from '@/lib/format'
 import { first, hrefFor, type SearchParams } from '@/lib/query'
-import type { HourlyReport, LineNow, ProductionStatusResponse, ProductionStop, StopReasonCategory } from '@/lib/types'
+import type { HourlyReport, IncidentKind, LineNow, ProductionStatusResponse, ProductionStop, StopReasonCategory } from '@/lib/types'
 
-// The production line as QC posts it in WhatsApp: "Production stopped" / "Restarted" in the QC group (Production stops)
-// and the hourly "Production report" in the production group (Hourly production reports). Both are turned on per group
-// in Settings → WhatsApp groups. A production day runs from 07:00 to 07:00 the next morning, India time, so a run past
+// The production line as QC posts it in WhatsApp: the production incidents in the QC group ("Production stopped",
+// "P2 stopped", "Airleak observed in P2", "Clusters are getting" … — Production incidents) and the hourly "Production
+// report" in the production group (Hourly production reports). Both are turned on per group in Settings → WhatsApp
+// groups. A production day runs from 07:00 to 07:00 the next morning, India time, so a run past
 // midnight stays on the day it started.
 
 const PATH = '/production-status'
@@ -53,8 +54,37 @@ const REASON_LABEL: Record<StopReasonCategory | 'not_given', string> = {
   not_given: 'No specific reason yet',
 }
 
-/** Whether the stop is logged, or what it still needs. */
+const KIND_LABEL: Record<IncidentKind, string> = {
+  production_stop: 'Production stopped',
+  machine_stop: 'Packing stopped',
+  late_start: 'Late start',
+  metal: 'Metal detected',
+  air_leak: 'Air leak',
+  weight: 'Weight off',
+  sealing: 'Sealing or wrinkles',
+  print: 'Print problem',
+  machine_fault: 'Machine fault',
+  clusters: 'Clusters',
+  ripened_chips: 'Ripened chips',
+  oily_chips: 'Oily chips',
+  overcooked_chips: 'Overcooked chips',
+  undercooked_chips: 'Undercooked chips',
+  pouches_dumped: 'Pouches dumped',
+  chips_held: 'Chips held in bulk bags',
+}
+
+const isStop = (row: ProductionStop) => row.kind === 'production_stop' || row.kind === 'machine_stop'
+
+/** "Production stopped", "P1 and P2 stopped", "Air leak · P2". */
+function what(row: ProductionStop): string {
+  const machine = row.machine?.replace(/\+/g, ' and ')
+  if (row.kind === 'machine_stop') return machine ? `${machine} stopped` : KIND_LABEL.machine_stop
+  return machine ? `${KIND_LABEL[row.kind]} · ${machine}` : KIND_LABEL[row.kind]
+}
+
+/** Whether the incident is logged, or what it still needs. */
 function LogPill({ stop }: { stop: ProductionStop }) {
+  if (stop.powerFailure && stop.loggedAt) return <StatusPill status="power" label="Power failure" tone="grey" />
   if (stop.status === 'open') return <StatusPill status="stopped" label="Still stopped" tone="coral" />
   if (stop.status === 'superseded' || stop.status === 'stale') return <StatusPill status="no_restart" label="No restart posted" tone="grey" />
   if (stop.status === 'completed') return <StatusPill status="completed" label="Production completed" tone="grey" />
@@ -64,19 +94,20 @@ function LogPill({ stop }: { stop: ProductionStop }) {
 }
 
 const stopColumns = (shown: string): Column<ProductionStop>[] => [
-  { key: 'stoppedAt', label: 'Stopped', nowrap: true, render: (row) => clock(row.stoppedAt, shown), sub: (row) => row.stoppedBy ?? undefined },
+  { key: 'stoppedAt', label: 'Posted', nowrap: true, render: (row) => clock(row.stoppedAt, shown), sub: (row) => row.stoppedBy ?? undefined },
+  { key: 'kind', label: 'What', render: (row) => what(row), sub: (row) => (isStop(row) ? undefined : row.text) },
   {
     key: 'restartedAt',
     label: 'Restarted',
     nowrap: true,
-    render: (row) => clock(row.restartedAt, shown),
+    render: (row) => (isStop(row) ? clock(row.restartedAt, shown) : '—'),
     sub: (row) => (row.restartedAt ? (row.restartedBy ?? undefined) : undefined),
   },
   {
     key: 'minutes',
     label: 'Time stopped',
     num: true,
-    render: (row) => (row.status === 'open' ? `${duration(row.minutes)} so far` : duration(row.minutes)),
+    render: (row) => (!isStop(row) ? '—' : row.status === 'open' ? `${duration(row.minutes)} so far` : duration(row.minutes)),
     // a night stop restarted the next morning counts only up to the day's end
     sub: (row) => (row.minutesInAll !== null ? `up to 07:00 · ${duration(row.minutesInAll)} in all` : undefined),
     tone: (row) => (row.status === 'open' ? 'warn' : undefined),
@@ -95,8 +126,8 @@ const stopColumns = (shown: string): Column<ProductionStop>[] => [
   },
   {
     key: 'fix',
-    label: 'Rectified',
-    render: (row) => row.fix ?? (row.status === 'restarted' ? 'Not given' : '—'),
+    label: 'Rectified or done',
+    render: (row) => row.fix ?? (row.powerFailure ? '—' : row.status === 'restarted' || row.status === 'reported' ? 'Not given' : '—'),
     sub: (row) => (row.fix && row.fixClear === false ? 'Too vague: asked again' : undefined),
     tone: (row) => (row.missing.includes('fix') ? 'warn' : !row.fix ? 'muted' : undefined),
   },
@@ -186,7 +217,8 @@ export default async function ProductionStatusPage({ searchParams }: { searchPar
   const before = addDays(shown, -1)
   const after = addDays(shown, 1)
   const { output, stopped } = data
-  const needLogging = stopped.restarted - stopped.logged
+  const { machines, incidents } = data
+  const needLogging = incidents.loggable - incidents.logged
   const span = `07:00 ${dayShort(shown)} to 07:00 ${dayShort(after)}`
 
   return (
@@ -231,17 +263,28 @@ export default async function ProductionStatusPage({ searchParams }: { searchPar
         <Kpi
           chip="ST"
           tone={stopped.open ? 'coral' : 'amber'}
-          label="Time stopped"
+          label="Line stopped"
           value={stopped.restarted + stopped.open > 0 ? duration(stopped.minutes) : '—'}
-          stamp={stopped.count ? `${num(stopped.count)} ${stopped.count === 1 ? 'stop' : 'stops'}${stopped.open ? ', one still open' : ''}` : 'No stops posted'}
+          stamp={[
+            stopped.count ? `${num(stopped.count)} ${stopped.count === 1 ? 'stop' : 'stops'}${stopped.open ? ', one still open' : ''}` : 'No line stops',
+            machines.count ? `packing machines ${duration(machines.minutes)} more` : null,
+          ]
+            .filter(Boolean)
+            .join(' · ')}
           attn={stopped.open > 0}
         />
         <Kpi
           chip="✓"
-          label="Stops logged"
-          value={stopped.restarted ? `${num(stopped.logged)} of ${num(stopped.restarted)}` : '—'}
+          label="Incidents logged"
+          value={incidents.loggable ? `${num(incidents.logged)} of ${num(incidents.loggable)}` : '—'}
           stamp={
-            needLogging > 0 ? `${num(needLogging)} still need a reason or fix` : stopped.restarted ? 'Time, specific reason and fix all in' : 'No restarted stops'
+            needLogging > 0
+              ? `${num(needLogging)} still need a reason or what was done`
+              : incidents.loggable
+                ? 'Reason and fix all in'
+                : incidents.count
+                  ? 'Waiting for restarts'
+                  : 'No incidents posted'
           }
           attn={needLogging > 0}
         />
@@ -249,21 +292,21 @@ export default async function ProductionStatusPage({ searchParams }: { searchPar
       <section className="sec" aria-labelledby="status-stops">
         <SectionHead
           id="status-stops"
-          title={`Stops on ${day(shown)}`}
-          sub="From QC's “Production stopped” and “Restarted” posts, by the time of the stop post. A stop is logged once it has the time stopped, a specific reason and what was rectified; Tierra AI asks in the group for whatever is missing or too vague."
+          title={`Production incidents on ${day(shown)}`}
+          sub="From QC's posts in the group: stops of the line and of the packing machines, packing defects, machine faults, late starts, poor chips and pouches dumped. A stop is logged once it has the time stopped, a specific reason and what was rectified; another incident once it has the reason and what was done. Tierra AI asks in the group for whatever is missing or too vague, except for a power failure."
         />
         <DataTable
-          caption={`Production stops, ${span}`}
+          caption={`Production incidents, ${span}`}
           columns={stopColumns(shown)}
           rows={data.stops}
           rowKey={(row) => row.id}
-          empty={<p>No production stops posted from {span}.</p>}
+          empty={<p>No production incidents posted from {span}.</p>}
         />
       </section>
       {data.reasons.length > 0 ? (
         <section className="sec" aria-labelledby="status-reasons">
-          <SectionHead id="status-reasons" title="Time stopped by reason" sub="Stops that restarted or are still open, by the kind of reason given." />
-          <DataTable caption={`Time stopped by reason, ${span}`} columns={reasonColumns} rows={data.reasons} rowKey={(row) => row.category} />
+          <SectionHead id="status-reasons" title="Line time stopped by reason" sub="The line's stops that restarted or are still open, by the kind of reason given." />
+          <DataTable caption={`Line time stopped by reason, ${span}`} columns={reasonColumns} rows={data.reasons} rowKey={(row) => row.category} />
         </section>
       ) : null}
       <section className="sec" aria-labelledby="status-output">

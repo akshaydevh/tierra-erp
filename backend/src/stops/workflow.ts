@@ -9,27 +9,49 @@ import { learnParticipants, lidKey } from '../whatsapp/identity'
 import { deliveryAddress, isGroupJid, type IncomingMessage } from '../whatsapp/parse'
 import { phoneDigits } from '../whatsapp/qr'
 import { judgeReply, ruleJudgement, type Field, type Judgement, type ReplyChecker, type ReplyKind } from './reply-check'
-import { followUpCause, plain, readProductionPost, type ProductionPost } from './rules'
+import {
+  followUpCause,
+  followUpFix,
+  isPowerFailure,
+  isStopKind,
+  plain,
+  readProductionPost,
+  sameMachine,
+  type IncidentKind,
+  type IncidentPost,
+  type ProductionPost,
+  type RestartPost,
+  type StopPost,
+} from './rules'
 import type { ProductionStop, ProductionStopStore } from './store'
 
-// Production stop log (agreed with JP 2026-12-03; Settings → WhatsApp groups → "Production stops"):
-// - In a group with the production_stops process, QC's "Production stopped (due to …)" opens a stop and "Restarted"
-//   (or "Production restarted / started") closes it. Packing machine stops (P1–P3) are not counted.
-// - A stop is logged only with three things: the time stopped (stop post to restart post), a specific reason for
-//   stopping and what was specifically rectified. Each reason and fix is checked (reply-check.ts: TypeSafe, or the
-//   rules without it): "issue", "done" or "rectified" is vague and is asked about again.
-// - On the restart Tierra AI replies in the same group, tagging whoever posted the stop and the restart, with the
-//   time stopped and the first thing missing: the reason, then what was rectified. Answers are replies to its
-//   messages; each is checked, and a vague one gets a pointed question. A question with no answer is asked again
-//   30 min later; each is asked at most 3 times. Once all three are in it posts "✅ Stop logged" with them.
-// - A stop with no restart 60 min later gets one question in the group, tagging who posted the stop.
-// - Every stop is kept in production_stops.
+// Production incident log (agreed with JP 2026-12-03, widened 2026-12-04; Settings → WhatsApp groups → "Production
+// incidents"). In a group with the production_stops process:
+// - Stops. QC's "Production stopped (due to …)" opens a stop of the line, "P2 stopped" one of a packing machine;
+//   "Production restarted" / "P2 restarted" closes it, and a bare "Restarted" closes the latest open stop.
+//   A stop is logged only with three things: the time stopped (stop post to restart post), a specific reason for
+//   stopping and what was specifically rectified. On the restart Tierra AI replies in the same group, tagging whoever
+//   posted the stop and the restart, with the time stopped and the first thing missing: the reason, then what was
+//   rectified. Once all three are in it posts "✅ Stop logged". A stop with no restart 60 min later gets one question.
+// - Other incidents (rules.ts): packing defects (air leak, weight, sealing, print), machine faults, late starts,
+//   metal detected, poor chips (clusters, ripened, oily, overcooked) and product lost (pouches dumped, chips held in
+//   bulk bags). 15 min after the post, if the reason or what was done is still missing, Tierra AI asks the poster in
+//   the group; when both are in after it asked, it posts "✅ Logged". Given unprompted, the incident is logged quietly.
+//   The same kind of incident on the same machine posted again within 2 h is the same incident.
+// - Power cuts: kept with the time stopped, and no question is asked. A stop is closed with one line,
+//   "⚡ Power failure logged"; another incident caused by a power cut is logged quietly.
+// - Each reason and fix is checked (reply-check.ts: TypeSafe, or the rules without it): "issue", "done", "rectified"
+//   or "corrective action initiated" is vague and is asked about again. Answers are replies to Tierra AI's messages,
+//   or a "Due to …" / "Rectified …" post by the same person soon after. A question with no answer is asked again
+//   30 min later; each is asked at most 3 times.
+// - Every incident is kept in production_stops.
 
 export const PRODUCTION_STOP_PURPOSE = 'production_stop'
 export const JOB_STOP_RESTARTED = 'production_stop.restarted'
 export const JOB_STOP_REMIND = 'production_stop.remind'
 export const JOB_STOP_ANSWERED = 'production_stop.answered'
 export const JOB_STOP_NUDGE = 'production_stop.nudge'
+export const JOB_INCIDENT_CHECK = 'production_stop.check'
 
 export type ProductionStopDeps = {
   store: ProductionStopStore
@@ -49,6 +71,10 @@ export const STALE_MS = 12 * 60 * 60_000
 export const NUDGE_AFTER_MS = 30 * 60_000
 /** Tierra AI asks about the reason, and about the fix, at most this many times each. */
 export const MAX_ASKS = 3
+/** An incident with no restart is asked about this long after it was posted, if something is still missing. */
+export const INCIDENT_ASK_AFTER_MS = 15 * 60_000
+/** The same kind of incident on the same machine posted again this soon is the same incident ("Clusters are getting continuously"). */
+export const SAME_INCIDENT_MS = 2 * 60 * 60_000
 
 const MAX_ANSWER = 500
 
@@ -116,23 +142,31 @@ export async function noteProductionStop(deps: AgentDeps, message: IncomingMessa
         return stop ? await noteAnswer(deps, stops, stop, message, senderJid, post) : true
       }
       if (!post) {
-        // a reply to QC's own stop post that is not a stop or restart gives its cause
+        // a reply to QC's own incident post that is not a post of its own gives its reason, or what was done
         const quoted = await stops.stopByMessage(message.quotedId)
-        if (quoted && causeMissing(quoted)) {
+        const fix = followUpFix(text)
+        if (quoted && !quoted.loggedAt && fix && takesFix(quoted) && fixMissing(quoted)) {
+          await setFix(deps, stops, quoted, answerText(text), message.id, senderJid)
+          return false
+        }
+        if (quoted && !quoted.loggedAt && !fix && causeMissing(quoted)) {
           await setCause(deps, stops, quoted, answerText(text), message.id, senderJid, 'follow_up')
           return false
         }
       }
     }
-    const cause = post ? null : followUpCause(text)
-    if (!post && !cause) return false
+    const fix = post ? null : followUpFix(text)
+    const cause = post || fix ? null : followUpCause(text)
+    if (!post && !cause && !fix) return false
     const group = await knownGroup(deps, message.remoteJid)
     if (!hasProcess(group, 'production_stops')) return false
     const at = messageTime(message.raw) ?? deps.now()
-    if (post?.kind === 'stop') await noteStop(deps, stops, message, senderJid, at, post.cause)
-    else if (post?.kind === 'restart') await noteRestart(deps, stops, message, senderJid, at, post.fix)
+    if (post?.kind === 'stop') await noteStop(deps, stops, message, senderJid, at, post)
+    else if (post?.kind === 'restart') await noteRestart(deps, stops, message, senderJid, at, post)
+    else if (post?.kind === 'incident') await noteIncident(deps, stops, message, senderJid, at, post)
     else if (post?.kind === 'completed') await noteCompleted(stops, message.remoteJid, at)
-    else if (cause) await noteFollowUp(deps, stops, message, at, cause)
+    else if (cause) await noteFollowUp(deps, stops, message, at, 'cause', cause)
+    else if (fix) await noteFollowUp(deps, stops, message, at, 'fix', answerText(fix))
     return false
   } catch (error) {
     console.error('Could not note a production stop post', error)
@@ -140,37 +174,23 @@ export async function noteProductionStop(deps: AgentDeps, message: IncomingMessa
   }
 }
 
-async function noteStop(
-  deps: AgentDeps,
-  stops: ProductionStopStore,
+/** A new incident from its post: open for a stop, reported for the rest. */
+function newIncident(
   message: IncomingMessage,
   senderJid: string,
   at: Date,
-  cause: string | null,
-): Promise<void> {
-  const latest = await stops.latestStop(message.remoteJid)
-  if (latest?.status === 'open') {
-    const age = at.getTime() - latest.stoppedAt.getTime()
-    if (latest.stopMessageId === message.id) return
-    if (age >= 0 && age < SAME_STOP_MS) {
-      // the same stop posted again, perhaps now with its cause
-      if (cause && causeMissing(latest)) await setCause(deps, stops, latest, cause, message.id, senderJid, 'stop_post')
-      return
-    }
-    // no restart was posted for the earlier stop
-    await stops.saveStop({ ...latest, status: age > STALE_MS ? 'stale' : 'superseded', closedAt: at })
-  }
-  const stop: ProductionStop = {
-    id: `ps-${message.id}`,
+  fields: Pick<ProductionStop, 'kind' | 'machine' | 'status' | 'cause'> & Partial<ProductionStop>,
+): ProductionStop {
+  const { cause } = fields
+  return {
+    id: `${isStopKind(fields.kind) ? 'ps' : 'pi'}-${message.id}`,
     groupJid: message.remoteJid,
     istDate: istToday(at),
-    status: 'open',
     stoppedAt: at,
     stopMessageId: message.id,
     stopText: plain(message.text).slice(0, MAX_ANSWER),
     stoppedByJid: senderJid,
     stoppedByName: pushName(message.raw),
-    cause,
     causeSource: cause ? 'stop_post' : null,
     causeMessageId: cause ? message.id : null,
     causeByJid: cause ? senderJid : null,
@@ -193,7 +213,32 @@ async function noteStop(
     askedAt: null,
     remindedAt: null,
     closedAt: null,
+    ...fields,
   }
+}
+
+async function noteStop(
+  deps: AgentDeps,
+  stops: ProductionStopStore,
+  message: IncomingMessage,
+  senderJid: string,
+  at: Date,
+  post: StopPost,
+): Promise<void> {
+  const { cause, machine, stopKind: kind } = post
+  const latest = await stops.latestStop(message.remoteJid, kind, machine)
+  if (latest?.status === 'open') {
+    const age = at.getTime() - latest.stoppedAt.getTime()
+    if (latest.stopMessageId === message.id) return
+    if (age >= 0 && age < SAME_STOP_MS) {
+      // the same stop posted again, perhaps now with its cause
+      if (cause && causeMissing(latest)) await setCause(deps, stops, latest, cause, message.id, senderJid, 'stop_post')
+      return
+    }
+    // no restart was posted for the earlier stop
+    await stops.saveStop({ ...latest, status: age > STALE_MS ? 'stale' : 'superseded', closedAt: at })
+  }
+  const stop = newIncident(message, senderJid, at, { kind, machine, status: 'open', cause })
   if (!(await stops.createStop(stop))) return
   await deps.enqueue({
     kind: JOB_STOP_REMIND,
@@ -204,22 +249,40 @@ async function noteStop(
   })
 }
 
+/**
+ * The open stop a restart closes: "Production restarted" the line's, "P2 restarted" P2's, a bare "Restarted" the
+ * latest one posted. `asked` is the stop when the restart was a reply to Tierra AI's question about it.
+ */
+async function stopRestarted(stops: ProductionStopStore, groupJid: string, at: Date, post: RestartPost, asked?: ProductionStop): Promise<ProductionStop | null> {
+  const open = (await stops.recentStops(groupJid, new Date(at.getTime() - STALE_MS))).filter(
+    (stop) => stop.status === 'open' && isStopKind(stop.kind) && stop.stoppedAt.getTime() <= at.getTime(),
+  )
+  if (asked) return open.find((stop) => stop.id === asked.id) ?? null
+  if (post.scope === 'production') return open.find((stop) => stop.kind === 'production_stop') ?? null
+  if (post.scope === 'machine') {
+    return open.find((stop) => stop.kind === 'machine_stop' && (!post.machine || !stop.machine || sameMachine(stop.machine, post.machine))) ?? null
+  }
+  return open[0] ?? null
+}
+
 async function noteRestart(
   deps: AgentDeps,
   stops: ProductionStopStore,
   message: IncomingMessage,
   senderJid: string,
   at: Date,
-  fix: string | null,
+  post: RestartPost,
+  asked?: ProductionStop,
 ): Promise<void> {
-  const latest = await stops.latestStop(message.remoteJid)
-  if (!latest || latest.status !== 'open') return
-  const age = at.getTime() - latest.stoppedAt.getTime()
-  if (age < 0) return
-  if (age > STALE_MS) {
-    await stops.saveStop({ ...latest, status: 'stale', closedAt: at })
+  const latest = await stopRestarted(stops, message.remoteJid, at, post, asked)
+  if (!latest) {
+    // the line's last stop is older than 12 h: it is left as stale, and this restart is not paired with it
+    const old = post.scope === 'machine' ? null : await stops.latestStop(message.remoteJid)
+    if (old?.status === 'open' && at.getTime() - old.stoppedAt.getTime() > STALE_MS) await stops.saveStop({ ...old, status: 'stale', closedAt: at })
     return
   }
+  const age = at.getTime() - latest.stoppedAt.getTime()
+  const { fix } = post
   const claimed = await stops.claimRestart(latest.id, {
     restartedAt: at,
     restartMessageId: message.id,
@@ -242,11 +305,60 @@ async function noteRestart(
   })
 }
 
+/** "Production completed" during a stop: the line's stop and any packing machine stop end there. */
 async function noteCompleted(stops: ProductionStopStore, groupJid: string, at: Date): Promise<void> {
   const latest = await stops.latestStop(groupJid)
   if (latest?.status === 'open' && at.getTime() >= latest.stoppedAt.getTime()) {
     await stops.saveStop({ ...latest, status: 'completed', closedAt: at })
   }
+  const machines = (await stops.recentStops(groupJid, new Date(at.getTime() - STALE_MS))).filter(
+    (stop) => stop.kind === 'machine_stop' && stop.status === 'open' && stop.stoppedAt.getTime() <= at.getTime(),
+  )
+  for (const stop of machines) await stops.saveStop({ ...stop, status: 'completed', closedAt: at })
+}
+
+/**
+ * An incident with no restart. The same kind on the same machine posted again within 2 h is the same incident, and
+ * only what the new post adds counts. A power cut is logged at once; anything else is checked 15 min after the post.
+ */
+async function noteIncident(
+  deps: AgentDeps,
+  stops: ProductionStopStore,
+  message: IncomingMessage,
+  senderJid: string,
+  at: Date,
+  post: IncidentPost,
+): Promise<void> {
+  const since = new Date(at.getTime() - SAME_INCIDENT_MS)
+  const same = (await stops.recentStops(message.remoteJid, since)).find(
+    (stop) => stop.kind === post.type && stop.machine === post.machine && stop.stoppedAt.getTime() >= since.getTime() && stop.stoppedAt.getTime() <= at.getTime(),
+  )
+  if (same) {
+    if (same.stopMessageId === message.id || same.loggedAt) return
+    if (post.cause && causeMissing(same)) await setCause(deps, stops, same, post.cause, message.id, senderJid, 'follow_up')
+    const latest = (await stops.getStop(same.id)) ?? same
+    if (post.fix && fixMissing(latest)) await setFix(deps, stops, latest, post.fix, message.id, senderJid)
+    return
+  }
+  const power = isPowerFailure(post.cause)
+  const incident = newIncident(message, senderJid, at, {
+    kind: post.type,
+    machine: post.machine,
+    status: 'reported',
+    cause: post.cause,
+    fix: post.fix,
+    fixMessageId: post.fix ? message.id : null,
+    fixByJid: post.fix ? senderJid : null,
+    ...(power ? { causeClear: true, causeCategory: 'power' as const, loggedAt: at } : {}),
+  })
+  if (!(await stops.createStop(incident)) || power) return
+  await deps.enqueue({
+    kind: JOB_INCIDENT_CHECK,
+    payload: { stopId: incident.id },
+    runAfter: new Date(Math.max(deps.now().getTime(), at.getTime() + INCIDENT_ASK_AFTER_MS)),
+    idempotencyKey: `production-incident-check:${incident.id}`,
+    maxAttempts: 3,
+  })
 }
 
 /** No reason yet, or only a vague one ("issue"): a later post can still give it. */
@@ -255,14 +367,42 @@ function causeMissing(stop: ProductionStop): boolean {
   return stop.causeClear === false || (stop.causeClear === null && !ruleJudgement('cause', stop.cause).specific)
 }
 
-/** "Due to power failure" from whoever posted the stop or the restart, soon after it, while no clear cause is known. */
-async function noteFollowUp(deps: AgentDeps, stops: ProductionStopStore, message: IncomingMessage, at: Date, cause: string): Promise<void> {
-  const latest = await stops.latestStop(message.remoteJid)
-  if (!latest || !causeMissing(latest)) return
-  if (!sameSender(latest.stoppedByJid, message) && !sameSender(latest.restartedByJid, message)) return
-  const since = latest.status === 'open' ? latest.stoppedAt : latest.status === 'restarted' ? latest.restartedAt : null
-  if (!since || at.getTime() - since.getTime() > FOLLOW_UP_MS || at.getTime() < latest.stoppedAt.getTime()) return
-  await setCause(deps, stops, latest, cause, message.id, senderOf(message) as string, 'follow_up')
+/** No fix yet, or only a vague one ("rectified", "corrective action initiated"): a later post can still give it. */
+function fixMissing(stop: ProductionStop): boolean {
+  if (!stop.fix) return true
+  return stop.fixClear === false || (stop.fixClear === null && !ruleJudgement('fix', stop.fix).specific)
+}
+
+/** What was done is asked after the restart, or about an incident with no restart. */
+const takesFix = (stop: ProductionStop) => stop.status === 'restarted' || stop.status === 'reported'
+/** A question about it is asked again 30 min later if nothing comes in. */
+const asksAgain = (stop: ProductionStop) => stop.status === 'restarted' || stop.status === 'reported'
+
+/**
+ * "Due to power failure" or "Rectified, changed the jaw heater" from whoever posted the incident (or the restart),
+ * soon after it or after Tierra AI asked, while that is still missing: the latest such incident of theirs.
+ */
+async function noteFollowUp(deps: AgentDeps, stops: ProductionStopStore, message: IncomingMessage, at: Date, field: Field, text: string): Promise<void> {
+  const recent = await stops.recentStops(message.remoteJid, new Date(at.getTime() - FOLLOW_UP_MS))
+  const target = recent.find((stop) => {
+    if (stop.loggedAt || stop.stoppedAt.getTime() > at.getTime()) return false
+    if (!sameSender(stop.stoppedByJid, message) && !sameSender(stop.restartedByJid, message)) return false
+    const since = Math.max(stop.stoppedAt.getTime(), stop.restartedAt?.getTime() ?? 0, stop.askedAt?.getTime() ?? 0)
+    if (at.getTime() - since > FOLLOW_UP_MS) return false
+    if (field === 'fix') return takesFix(stop) && fixMissing(stop)
+    return (stop.status === 'open' || takesFix(stop)) && causeMissing(stop)
+  })
+  if (!target) return
+  const byJid = senderOf(message) as string
+  if (field === 'fix') await setFix(deps, stops, target, text, message.id, byJid)
+  else await setCause(deps, stops, target, text, message.id, byJid, 'follow_up')
+}
+
+async function setFix(deps: AgentDeps, stops: ProductionStopStore, stop: ProductionStop, fix: string, messageId: string, byJid: string): Promise<void> {
+  if (!fix) return
+  await stops.saveStop({ ...stop, fix, fixMessageId: messageId, fixByJid: byJid, fixClear: null })
+  // Tierra AI already asked what was done: check it and ask what is still missing
+  if (stop.lastQuestion === 'fix') await queueAnswered(deps, stop.id, messageId)
 }
 
 
@@ -295,7 +435,7 @@ async function noteAnswer(
 ): Promise<boolean> {
   if (stop.status === 'open' && post?.kind === 'restart') {
     // "Restarted" sent as a reply to the 60-minute question
-    await noteRestart(deps, stops, message, senderJid, messageTime(message.raw) ?? deps.now(), post.fix)
+    await noteRestart(deps, stops, message, senderJid, messageTime(message.raw) ?? deps.now(), post, stop)
     return true
   }
   const answer = answerText(message.text)
@@ -331,16 +471,28 @@ async function queueNudge(deps: AgentDeps, stopId: string, askedAt: Date): Promi
 
 const needs = (value: string | null, clear: boolean | null): boolean => !value || clear === false
 
-/** All three are in: the time stopped, a specific reason and a specific fix. */
+/**
+ * All in: for a stop, the time stopped (it restarted), a specific reason and a specific fix; for another incident,
+ * the reason and what was done. A power cut needs nothing more.
+ */
 export function isComplete(stop: ProductionStop): boolean {
-  return stop.status === 'restarted' && Boolean(stop.cause && stop.causeClear && stop.fix && stop.fixClear)
+  if (stop.status !== 'restarted' && stop.status !== 'reported') return false
+  if (isPowerFailure(stop.cause)) return true
+  return Boolean(stop.cause && stop.causeClear && stop.fix && stop.fixClear)
 }
 
 /**
- * What Tierra AI asks next: the reason (also while production is still stopped), then what was rectified (after
- * the restart). Null when nothing is missing, or it has asked enough times. Unchecked answers count as given.
+ * What Tierra AI asks next: the reason (for a stop also while it is still stopped), then what was rectified (after
+ * the restart, or about an incident with no restart). Null when nothing is missing, it has asked enough times, or
+ * it was a power cut. Unchecked answers count as given.
  */
 export function nextField(stop: ProductionStop): Field | null {
+  if (isPowerFailure(stop.cause)) return null
+  if (stop.status === 'reported') {
+    if (needs(stop.cause, stop.causeClear) && stop.causeAsks < MAX_ASKS) return 'cause'
+    if (needs(stop.fix, stop.fixClear) && stop.fixAsks < MAX_ASKS) return 'fix'
+    return null
+  }
   if (stop.status !== 'open' && stop.status !== 'restarted') return null
   if (needs(stop.cause, stop.causeClear) && stop.causeAsks < MAX_ASKS) return 'cause'
   if (stop.status !== 'restarted') return null
@@ -398,7 +550,7 @@ async function recordAnswer(deps: AgentDeps, stopId: string, messageId: string, 
   if (verdict.kind === 'not_known_yet') {
     // "still checking": ask again 30 min from now rather than at once
     await react(deps, latest, messageId, '👍')
-    if (latest.lastQuestion && latest.status === 'restarted') {
+    if (latest.lastQuestion && asksAgain(latest)) {
       const askedAt = deps.now()
       await stops.store.saveStop({ ...latest, askedAt })
       await queueNudge(deps, stopId, askedAt)
@@ -430,14 +582,15 @@ async function recordAnswer(deps: AgentDeps, stopId: string, messageId: string, 
   })
 }
 
-/** A reason posted some other way after Tierra AI asked for it (a follow-up post, a reply to QC's stop post). */
+/** A reason or fix posted some other way after Tierra AI asked for it (a follow-up post, a reply to QC's post). */
 async function recheck(deps: AgentDeps, stopId: string): Promise<void> {
   const found = await deps.productionStops?.store.getStop(stopId)
   if (!found || found.loggedAt) return
+  const answered: Field = found.lastQuestion ?? 'cause'
   const stop = await judgePending(deps, found)
-  const by = stop.causeByJid ?? stop.stoppedByJid
+  const by = (answered === 'fix' ? stop.fixByJid : stop.causeByJid) ?? stop.stoppedByJid
   const name = by === stop.stoppedByJid ? stop.stoppedByName : by === stop.restartedByJid ? stop.restartedByName : null
-  await askNext(deps, stop, { to: [{ jid: by, name }], answered: 'cause', noted: stop.causeClear === true })
+  await askNext(deps, stop, { to: [{ jid: by, name }], answered, noted: answered === 'cause' && stop.causeClear === true })
 }
 
 type AskContext = {
@@ -481,7 +634,7 @@ async function markAsked(deps: AgentDeps, stopId: string, field: Field, extra: P
     causeAsks: latest.causeAsks + (field === 'cause' ? 1 : 0),
     fixAsks: latest.fixAsks + (field === 'fix' ? 1 : 0),
   })
-  if (latest.status === 'restarted') await queueNudge(deps, stopId, askedAt)
+  if (asksAgain(latest)) await queueNudge(deps, stopId, askedAt)
 }
 
 type Person = { jid: string; name: string | null }
@@ -539,8 +692,30 @@ async function sendInGroup(deps: AgentDeps, stop: ProductionStop, body: string, 
 
 const REPLY_HINT = 'Reply to this message.'
 
+/** What stopped: "Production", "P2", "P1 and P2", "Packing". */
+function subject(stop: ProductionStop): string {
+  if (stop.kind === 'production_stop') return 'Production'
+  return stop.machine ? stop.machine.replace(/\+/g, ' and ') : 'Packing'
+}
+
+/** QC's incident post as Tierra AI quotes it: "Airleak observed in P2". */
+function quoted(stop: ProductionStop): string {
+  const text = stop.stopText.length > 70 ? `${stop.stopText.slice(0, 69).trimEnd()}…` : stop.stopText
+  return `"${text}"`
+}
+
 /** The question for a field; the pointed one after a vague answer or a reply that did not answer it. */
 export function askText(stop: ProductionStop, field: Field, pointed: boolean): string {
+  if (!isStopKind(stop.kind)) {
+    if (field === 'cause') {
+      return pointed || (stop.cause && stop.causeClear === false)
+        ? `What exactly caused it? For example: a worn jaw, a wrong machine setting, low gas pressure, ripened banana in the infeed. ${REPLY_HINT}`
+        : `What caused it? ${REPLY_HINT}`
+    }
+    return pointed || (stop.fix && stop.fixClear === false)
+      ? `What exactly was done? For example: a part replaced, a setting changed, the pouches repacked, staff put on sorting. ${REPLY_HINT}`
+      : `What was done about it? ${REPLY_HINT}`
+  }
   if (field === 'cause') {
     return pointed || (stop.cause && stop.causeClear === false)
       ? `What exactly caused the stop? For example: power failure, slicer belt damage, low gas pressure. ${REPLY_HINT}`
@@ -560,20 +735,36 @@ function stoppedLine(stop: ProductionStop): { from: string; to: string; length: 
   }
 }
 
-/** "✅ Stop logged" with the time stopped, the reason and what was rectified. */
+/** Whether the stop closes with the one power failure line and no tags. */
+const powerStop = (stop: ProductionStop) => isStopKind(stop.kind) && isPowerFailure(stop.cause)
+
+/**
+ * "✅ Stop logged" with the time stopped, the reason and what was rectified; "⚡ Power failure logged" with the time
+ * stopped; "✅ Logged" for an incident with no restart, with its reason and what was done.
+ */
 export function loggedText(stop: ProductionStop, tags: string | null): string {
+  const tagged = tags ? `${tags} ` : ''
+  if (!isStopKind(stop.kind)) {
+    const lines = [`${tagged}✅ *Logged*: ${quoted(stop)} at ${clockTime(stop.stoppedAt)}.`, `Reason: ${stop.cause}.`]
+    if (!isPowerFailure(stop.cause)) lines.push(`Done: ${stop.fix}.`)
+    return lines.join('\n')
+  }
   const { from, to, length } = stoppedLine(stop)
-  const lines = [`${tags ? `${tags} ` : ''}✅ *Stop logged*: stopped ${from}, restarted ${to}, *${length}*.`]
+  if (powerStop(stop)) {
+    return `⚡ *Power failure logged*: ${stop.kind === 'production_stop' ? 'production' : subject(stop)} stopped ${from}, restarted ${to}, *${length}*.`
+  }
+  const what = stop.kind === 'production_stop' ? '' : `${subject(stop)} `
+  const lines = [`${tagged}✅ *Stop logged*: ${what}stopped ${from}, restarted ${to}, *${length}*.`]
   if (stop.cause === stop.fix) lines.push(`Reason and fix: ${stop.cause}.`)
   else lines.push(`Reason: ${stop.cause}.`, `Rectified: ${stop.fix}.`)
   return lines.join('\n')
 }
 
-/** The message on a restart: how long production was stopped and what is known, then the first thing missing. */
+/** The message on a restart: how long production (or the machine) was stopped and what is known, then the first thing missing. */
 export function restartText(stop: ProductionStop, tags: string): { text: string; asks: Field | null; logged: boolean } {
   if (isComplete(stop)) return { text: loggedText(stop, tags), asks: null, logged: true }
   const { from, to, length } = stoppedLine(stop)
-  const lines = [`${tags} Production stopped ${from}, restarted ${to}: *${length}*.`]
+  const lines = [`${tags} ${subject(stop)} stopped ${from}, restarted ${to}: *${length}*.`]
   const asks = nextField(stop)
   if (stop.cause) lines.push(stop.causeClear ? `Reason: ${stop.cause}.` : `Reason posted: ${stop.cause}.`)
   if (stop.fix) lines.push(stop.fixClear ? `Rectified: ${stop.fix}.` : `Fix posted: ${stop.fix}.`)
@@ -585,8 +776,14 @@ async function sendLogged(deps: AgentDeps, stop: ProductionStop, tags: { text: s
   const stops = deps.productionStops
   const latest = await stops?.store.getStop(stop.id)
   if (!stops || !latest || latest.loggedAt) return
-  await sendInGroup(deps, stop, loggedText(stop, tags?.text ?? null), tags?.phones ?? [])
-  await stops.store.saveStop({ ...((await stops.store.getStop(stop.id)) ?? latest), loggedAt: deps.now(), lastQuestion: null })
+  // a power cut is announced in one line, tagging nobody
+  await sendInGroup(deps, stop, loggedText(stop, powerStop(stop) ? null : (tags?.text ?? null)), powerStop(stop) ? [] : (tags?.phones ?? []))
+  await stops.store.saveStop({ ...markPower((await stops.store.getStop(stop.id)) ?? latest), loggedAt: deps.now(), lastQuestion: null })
+}
+
+/** A power cut's reason counts as specific, whatever the check made of it. */
+function markPower(stop: ProductionStop): ProductionStop {
+  return isPowerFailure(stop.cause) ? { ...stop, causeClear: true, causeCategory: 'power' } : stop
 }
 
 async function sendRestarted(deps: AgentDeps, stopId: string): Promise<void> {
@@ -617,11 +814,16 @@ async function sendReminder(deps: AgentDeps, stopId: string): Promise<void> {
   const now = deps.now()
   // a webhook that came in late queued this early
   if (now.getTime() - found.stoppedAt.getTime() < REMIND_AFTER_MS - 60_000) return
+  // no question about a power cut
+  if (isPowerFailure(found.cause)) {
+    await stops.store.saveStop({ ...found, remindedAt: now })
+    return
+  }
   const stop = await judgePending(deps, found)
   const tags = await tagsFor(deps, stop.groupJid, [{ jid: stop.stoppedByJid, name: stop.stoppedByName }])
   const minutes = (now.getTime() - stop.stoppedAt.getTime()) / 60_000
   const lines = [
-    `${tags.text} Production stopped at ${clockTime(stop.stoppedAt, now)} and no restart has been posted for ${duration(minutes)}. Has it restarted? Post "Production restarted" when it does.`,
+    `${tags.text} ${subject(stop)} stopped at ${clockTime(stop.stoppedAt, now)} and no restart has been posted for ${duration(minutes)}. Has it restarted? Post "${subject(stop)} restarted" when it does.`,
   ]
   const asks = nextField(stop) === 'cause'
   if (asks && stop.cause) lines.push(`Reason posted: ${stop.cause}.`)
@@ -631,19 +833,49 @@ async function sendReminder(deps: AgentDeps, stopId: string): Promise<void> {
   else await stops.store.saveStop({ ...((await stops.store.getStop(stopId)) ?? stop), remindedAt: now })
 }
 
-/** A question about a restarted stop with no answer 30 min on: asked again, while it is still the open question. */
+/** A question about a restarted stop or another incident with no answer 30 min on: asked again, while it is still the open question. */
 async function sendNudge(deps: AgentDeps, stopId: string, askedAt: string): Promise<void> {
   const stop = await deps.productionStops?.store.getStop(stopId)
-  if (!stop || stop.status !== 'restarted' || stop.loggedAt || !stop.lastQuestion) return
+  if (!stop || !asksAgain(stop) || stop.loggedAt || !stop.lastQuestion) return
   if (stop.askedAt?.toISOString() !== askedAt || nextField(stop) !== stop.lastQuestion) return
   const field = stop.lastQuestion
   const tags = await tagsFor(deps, stop.groupJid, stopPeople(stop))
-  const { from, length } = stoppedLine(stop)
-  await sendInGroup(deps, stop, `${tags.text} No reply yet about the stop at ${from} (${length}). ${askText(stop, field, false)}`, tags.phones)
+  let about: string
+  if (isStopKind(stop.kind)) {
+    const { from, length } = stoppedLine(stop)
+    about = `the ${stop.kind === 'production_stop' ? '' : `${subject(stop)} `}stop at ${from} (${length})`
+  } else {
+    about = `${quoted(stop)} at ${clockTime(stop.stoppedAt, deps.now())}`
+  }
+  await sendInGroup(deps, stop, `${tags.text} No reply yet about ${about}. ${askText(stop, field, false)}`, tags.phones)
   await markAsked(deps, stopId, field)
 }
 
-/** Runs a production stop job; false when the kind is not one of them. */
+/**
+ * 15 min after an incident with no restart: if the reason or what was done is still missing (or vague), Tierra AI
+ * asks whoever posted it. Both in, unprompted: it is logged without a message.
+ */
+async function sendIncidentCheck(deps: AgentDeps, stopId: string): Promise<void> {
+  const stops = deps.productionStops
+  const found = await stops?.store.getStop(stopId)
+  if (!stops || !found || found.status !== 'reported' || found.loggedAt || found.lastQuestion) return
+  const now = deps.now()
+  // a webhook that came in late queued this early
+  if (now.getTime() - found.stoppedAt.getTime() < INCIDENT_ASK_AFTER_MS - 60_000) return
+  const stop = await judgePending(deps, found)
+  if (isComplete(stop)) {
+    await stops.store.saveStop({ ...markPower((await stops.store.getStop(stopId)) ?? stop), loggedAt: now })
+    return
+  }
+  const field = nextField(stop)
+  if (!field) return
+  const tags = await tagsFor(deps, stop.groupJid, [{ jid: stop.stoppedByJid, name: stop.stoppedByName }])
+  const known = field === 'fix' && stop.cause ? ` Reason: ${stop.cause}.` : ''
+  await sendInGroup(deps, stop, `${tags.text} About ${quoted(stop)} at ${clockTime(stop.stoppedAt, now)}.${known}\n${askText(stop, field, false)}`, tags.phones)
+  await markAsked(deps, stopId, field)
+}
+
+/** Runs a production incident job; false when the kind is not one of them. */
 export async function runProductionStopJob(deps: AgentDeps, kind: string, payload: Record<string, unknown>): Promise<boolean> {
   const stopId = String(payload.stopId ?? '')
   if (kind === JOB_STOP_RESTARTED) {
@@ -667,6 +899,10 @@ export async function runProductionStopJob(deps: AgentDeps, kind: string, payloa
   }
   if (kind === JOB_STOP_NUDGE) {
     await sendNudge(deps, stopId, String(payload.askedAt ?? ''))
+    return true
+  }
+  if (kind === JOB_INCIDENT_CHECK) {
+    await sendIncidentCheck(deps, stopId)
     return true
   }
   return false

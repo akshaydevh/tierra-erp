@@ -1366,9 +1366,34 @@ export type LineNow = {
   endedAt: string | null
 }
 
+/** A production incident's kind (backend stops/rules.ts). */
+export type IncidentKind =
+  | 'production_stop'
+  | 'machine_stop'
+  | 'late_start'
+  | 'metal'
+  | 'air_leak'
+  | 'weight'
+  | 'sealing'
+  | 'print'
+  | 'machine_fault'
+  | 'clusters'
+  | 'ripened_chips'
+  | 'oily_chips'
+  | 'overcooked_chips'
+  | 'undercooked_chips'
+  | 'pouches_dumped'
+  | 'chips_held'
+
+/** A production incident: a stop of the line or a packing machine, or another incident (reported, no restart). */
 export type ProductionStop = {
   id: string
-  status: 'open' | 'restarted' | 'completed' | 'superseded' | 'stale'
+  kind: IncidentKind
+  /** "P2", "P1+P2"; null for the line or when the post names none. */
+  machine: string | null
+  /** QC's post. */
+  text: string
+  status: 'open' | 'restarted' | 'completed' | 'superseded' | 'stale' | 'reported'
   stoppedAt: string
   restartedAt: string | null
   /** Minutes stopped in this production day (cut at 07:00). */
@@ -1384,6 +1409,8 @@ export type ProductionStop = {
   fixClear: boolean | null
   loggedAt: string | null
   missing: Array<'reason' | 'fix'>
+  /** A power cut: kept with no question asked. */
+  powerFailure: boolean
 }
 
 export type HourlyReport = {
@@ -1412,6 +1439,9 @@ export type ProductionStatusResponse = {
   output: { kg: number; minutes: number; kgPerHour: number | null; reports: number; lastReportAt: string | null; runTotalKg: number | null }
   reports: HourlyReport[]
   stops: ProductionStop[]
+  /** The line's stops. */
   stopped: { count: number; minutes: number; restarted: number; logged: number; open: number }
+  machines: { count: number; minutes: number }
+  incidents: { count: number; loggable: number; logged: number }
   reasons: Array<{ category: StopReasonCategory | 'not_given'; stops: number; minutes: number }>
 }

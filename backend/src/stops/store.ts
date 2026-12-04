@@ -1,15 +1,23 @@
 import type postgres from 'postgres'
 import type { CauseCategory } from './reply-check'
+import type { IncidentKind } from './rules'
 
-// Where production stops are kept (migrations 0023 and 0025). Postgres in the app; an in-memory copy for tests.
+// Where production incidents are kept (migrations 0023, 0025 and 0027): the line's stops, packing machine stops and
+// QC's other incident posts. Postgres in the app; an in-memory copy for tests.
 
-export type StopStatus = 'open' | 'restarted' | 'completed' | 'superseded' | 'stale'
+/** reported: an incident with no restart (an air leak, a fault, oily chips); the others are for stops. */
+export type StopStatus = 'open' | 'restarted' | 'completed' | 'superseded' | 'stale' | 'reported'
 /** stop_post: the stop post named it; follow_up: a later post by the same people; reply: a reply to Tierra AI. */
 export type CauseSource = 'stop_post' | 'follow_up' | 'reply'
 
+/** A production incident. The stop fields name the post that opened it: for an incident with no restart, stoppedAt is
+ * when it was posted and stoppedBy who posted it. */
 export type ProductionStop = {
   id: string
   groupJid: string
+  kind: IncidentKind
+  /** The packing machine(s) it is about: "P2", "P1+P2"; null for the line or when the post names none. */
+  machine: string | null
   /** YYYY-MM-DD in IST, of the stop. */
   istDate: string
   status: StopStatus
@@ -65,8 +73,10 @@ export interface ProductionStopStore {
   /** Writes every field of a stop that exists. */
   saveStop(stop: ProductionStop): Promise<void>
   getStop(id: string): Promise<ProductionStop | null>
-  /** The group's latest stop, open or not; null when it has none. */
-  latestStop(groupJid: string): Promise<ProductionStop | null>
+  /** The group's latest incident of a kind (the line's stops by default) and machine, open or not; null when none. */
+  latestStop(groupJid: string, kind?: IncidentKind, machine?: string | null): Promise<ProductionStop | null>
+  /** The group's incidents posted, restarted or asked about since then, newest post first. */
+  recentStops(groupJid: string, since: Date): Promise<ProductionStop[]>
   /** The stop whose stop post is this message. */
   stopByMessage(stopMessageId: string): Promise<ProductionStop | null>
   /** Marks an open stop restarted; false when it was not open any more (two restart posts at once). */
@@ -84,6 +94,8 @@ function fromRow(row: Record<string, unknown>): ProductionStop {
   return {
     id: String(row.id),
     groupJid: String(row.group_jid),
+    kind: (text(row.kind) ?? 'production_stop') as IncidentKind,
+    machine: text(row.machine),
     istDate: dateText(row.ist_date),
     status: row.status as StopStatus,
     stoppedAt: new Date(row.stopped_at as Date),
@@ -123,12 +135,14 @@ export class PgProductionStopStore implements ProductionStopStore {
   async createStop(stop: ProductionStop): Promise<boolean> {
     const rows = await this.sql`
       insert into production_stops
-        (id, group_jid, ist_date, status, stopped_at, stop_message_id, stop_text, stopped_by_jid, stopped_by_name,
-         cause, cause_source, cause_message_id, cause_by_jid, cause_clear, cause_category, cause_asks)
-      values (${stop.id}, ${stop.groupJid}, ${stop.istDate}, ${stop.status}, ${iso(stop.stoppedAt)}::timestamptz,
-        ${stop.stopMessageId}, ${stop.stopText}, ${stop.stoppedByJid}, ${stop.stoppedByName}, ${stop.cause},
-        ${stop.causeSource}, ${stop.causeMessageId}, ${stop.causeByJid}, ${stop.causeClear}, ${stop.causeCategory},
-        ${stop.causeAsks})
+        (id, group_jid, kind, machine, ist_date, status, stopped_at, stop_message_id, stop_text, stopped_by_jid,
+         stopped_by_name, cause, cause_source, cause_message_id, cause_by_jid, cause_clear, cause_category, cause_asks,
+         fix, fix_message_id, fix_by_jid, logged_at)
+      values (${stop.id}, ${stop.groupJid}, ${stop.kind}, ${stop.machine}, ${stop.istDate}, ${stop.status},
+        ${iso(stop.stoppedAt)}::timestamptz, ${stop.stopMessageId}, ${stop.stopText}, ${stop.stoppedByJid},
+        ${stop.stoppedByName}, ${stop.cause}, ${stop.causeSource}, ${stop.causeMessageId}, ${stop.causeByJid},
+        ${stop.causeClear}, ${stop.causeCategory}, ${stop.causeAsks}, ${stop.fix}, ${stop.fixMessageId}, ${stop.fixByJid},
+        ${iso(stop.loggedAt)}::timestamptz)
       on conflict do nothing
       returning id`
     return rows.length > 0
@@ -155,10 +169,21 @@ export class PgProductionStopStore implements ProductionStopStore {
     return row ? fromRow(row) : null
   }
 
-  async latestStop(groupJid: string): Promise<ProductionStop | null> {
+  async latestStop(groupJid: string, kind: IncidentKind = 'production_stop', machine: string | null = null): Promise<ProductionStop | null> {
     const [row] = await this.sql<Array<Record<string, unknown>>>`
-      select * from production_stops where group_jid = ${groupJid} order by stopped_at desc, created_at desc limit 1`
+      select * from production_stops
+      where group_jid = ${groupJid} and kind = ${kind} and machine is not distinct from ${machine}
+      order by stopped_at desc, created_at desc limit 1`
     return row ? fromRow(row) : null
+  }
+
+  async recentStops(groupJid: string, since: Date): Promise<ProductionStop[]> {
+    const rows = await this.sql<Array<Record<string, unknown>>>`
+      select * from production_stops
+      where group_jid = ${groupJid}
+        and (stopped_at >= ${iso(since)}::timestamptz or restarted_at >= ${iso(since)}::timestamptz or asked_at >= ${iso(since)}::timestamptz)
+      order by stopped_at desc, created_at desc`
+    return rows.map(fromRow)
   }
 
   async stopByMessage(stopMessageId: string): Promise<ProductionStop | null> {
@@ -200,11 +225,19 @@ export class MemoryProductionStopStore implements ProductionStopStore {
     return stop ? structuredClone(stop) : null
   }
 
-  async latestStop(groupJid: string): Promise<ProductionStop | null> {
+  async latestStop(groupJid: string, kind: IncidentKind = 'production_stop', machine: string | null = null): Promise<ProductionStop | null> {
     const found = [...this.stops.values()]
-      .filter((row) => row.groupJid === groupJid)
+      .filter((row) => row.groupJid === groupJid && row.kind === kind && row.machine === machine)
       .sort((a, b) => b.stoppedAt.getTime() - a.stoppedAt.getTime())[0]
     return found ? structuredClone(found) : null
+  }
+
+  async recentStops(groupJid: string, since: Date): Promise<ProductionStop[]> {
+    const after = (at: Date | null) => Boolean(at && at.getTime() >= since.getTime())
+    return [...this.stops.values()]
+      .filter((row) => row.groupJid === groupJid && (after(row.stoppedAt) || after(row.restartedAt) || after(row.askedAt)))
+      .sort((a, b) => b.stoppedAt.getTime() - a.stoppedAt.getTime())
+      .map((row) => structuredClone(row))
   }
 
   async stopByMessage(stopMessageId: string): Promise<ProductionStop | null> {

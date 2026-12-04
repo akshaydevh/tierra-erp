@@ -51,6 +51,8 @@ describe('the Postgres production stop store parameters', () => {
     })
     await store.getStop('ps-1')
     await store.latestStop('qc@g.us')
+    await store.latestStop('qc@g.us', 'machine_stop', 'P2')
+    await store.recentStops('qc@g.us', at)
     await store.stopByMessage('m1')
     expect(params.length).toBeGreaterThan(40)
     for (const value of params) expect(value === null || ['string', 'number', 'boolean'].includes(typeof value)).toBe(true)

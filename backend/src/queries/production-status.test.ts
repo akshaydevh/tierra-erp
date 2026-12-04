@@ -23,9 +23,10 @@ function fakeSql(tables: { stops?: Row[]; runs?: Row[]; reports?: Row[]; firstAt
     if (query.includes('least(')) return Promise.resolve([{ first_at: tables.firstAt ?? null }])
     if (query.includes('where stopped_at >=')) return Promise.resolve(within(stops, 'stopped_at', values))
     if (query.includes('where posted_at >=')) return Promise.resolve(within(reports, 'posted_at', values))
-    if (query.includes('from production_stops order by')) return Promise.resolve(latest(stops, 'stopped_at'))
-    if (query.includes('max(restarted_at)')) {
-      const restarts = stops.map((row) => row.restarted_at as Date | null).filter((value): value is Date => Boolean(value))
+    const line = stops.filter((row) => (row.kind ?? 'production_stop') === 'production_stop')
+    if (query.includes("from production_stops where kind = 'production_stop' order by")) return Promise.resolve(latest(line, 'stopped_at'))
+    if (query.includes("max(restarted_at) as restarted_at from production_stops where kind = 'production_stop'")) {
+      const restarts = line.map((row) => row.restarted_at as Date | null).filter((value): value is Date => Boolean(value))
       return Promise.resolve([{ restarted_at: restarts.sort((a, b) => b.getTime() - a.getTime())[0] ?? null }])
     }
     if (query.includes('from production_hourly_runs')) return Promise.resolve(latest(runs, 'started_at'))
@@ -178,5 +179,33 @@ describe("a production day's status", () => {
     expect(status).toMatchObject({ date: '2026-12-04', today: '2026-12-04' })
     expect(status.now).toMatchObject({ state: 'stopped', since: at('01:00', '2026-12-05').toISOString() })
     expect(status.stops[0]).toMatchObject({ id: 'night', status: 'open', minutes: 90, minutesInAll: null })
+  })
+
+  it('lists every incident of the day; the line state, time stopped and reasons stay the line\'s own', async () => {
+    const sql = fakeSql({
+      stops: [
+        stop('ps-1', {}),
+        stop('pm-1', { kind: 'machine_stop', machine: 'P2', stop_text: 'P2 stopped', stopped_at: at('11:00'), restarted_at: at('11:15'), minutes: '15', cause: 'printer error', cause_category: 'machine_fault', fix: null, fix_clear: null, logged_at: null }),
+        stop('pi-1', { kind: 'air_leak', machine: 'P1', status: 'reported', stop_text: 'Airleak observed in P1', stopped_at: at('12:00'), restarted_at: null, minutes: null, cause: null, cause_clear: null, fix: null, fix_clear: null, logged_at: null }),
+        stop('pi-2', { kind: 'machine_fault', machine: null, status: 'reported', stop_text: 'Drain conveyor is not working after power failure', stopped_at: at('13:00'), restarted_at: null, minutes: null, cause: 'power failure', cause_clear: true, fix: null, fix_clear: null, logged_at: at('13:00') }),
+        // the line stopped later, but this P3 stop is the latest post: the line state reads the line's own stops
+        stop('pm-2', { kind: 'machine_stop', machine: 'P3', stop_text: 'P3 stopped', status: 'open', stopped_at: at('15:30'), restarted_at: null, closed_at: null, minutes: null, cause: null, fix: null, fix_clear: null, logged_at: null }),
+      ],
+      runs: [{ status: 'open', started_at: at('09:45'), closed_at: null }],
+    })
+    const status = await productionStatusDay(sql, null, at('16:00'))
+    expect(status.stops.map((row) => [row.id, row.kind, row.machine, row.missing, row.powerFailure])).toEqual([
+      ['ps-1', 'production_stop', null, [], true],
+      ['pm-1', 'machine_stop', 'P2', ['fix'], false],
+      ['pi-1', 'air_leak', 'P1', ['reason', 'fix'], false],
+      ['pi-2', 'machine_fault', null, [], true],
+      ['pm-2', 'machine_stop', 'P3', ['reason'], false],
+    ])
+    expect(status.stops[2]).toMatchObject({ text: 'Airleak observed in P1', status: 'reported', minutes: null })
+    expect(status.stopped).toEqual({ count: 1, minutes: 20, restarted: 1, logged: 1, open: 0 })
+    expect(status.machines).toEqual({ count: 2, minutes: 45 })
+    expect(status.incidents).toEqual({ count: 5, loggable: 4, logged: 2 })
+    expect(status.reasons).toEqual([{ category: 'power', stops: 1, minutes: 20 }])
+    expect(status.now).toMatchObject({ state: 'running', since: at('10:20').toISOString() })
   })
 })

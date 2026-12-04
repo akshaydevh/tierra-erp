@@ -129,7 +129,7 @@ describe('production stop log in the QC group', () => {
 
   it('a stop with its reason: on the restart, tags both posters with the time stopped, asks what was rectified, then logs it', async () => {
     const ctx = await setup()
-    await say(ctx, 'Production stopped due to power failure', T0)
+    await say(ctx, 'Production stopped due to burner tripping', T0)
     await say(ctx, 'Restarted', minutes(25), { sender: VISHNU, name: 'Vishnupriya' })
     await settle(ctx)
 
@@ -137,7 +137,7 @@ describe('production stop log in the QC group', () => {
     expect(last(ctx)).toEqual({
       number: QC,
       text: ensureTierraPrefix(
-        '@919800000011 @919800000012 Production stopped 14:10, restarted 14:35: *25 min*.\nReason: power failure.\nWhat was rectified? Reply to this message.',
+        '@919800000011 @919800000012 Production stopped 14:10, restarted 14:35: *25 min*.\nReason: burner tripping.\nWhat was rectified? Reply to this message.',
       ),
       mentions: ['919800000011', '919800000012'],
     })
@@ -145,7 +145,7 @@ describe('production stop log in the QC group', () => {
     expect(registered).toMatchObject({ fromMe: true, purpose: PRODUCTION_STOP_PURPOSE, subjectType: 'production_stop', subjectId: only(ctx).id })
 
     // the fix comes as a reply: recorded, ✅, the stop is logged, and the reply does not go on to the agent
-    const consumed = await say(ctx, 'UPS reset and generator put on auto', minutes(30), { quotedId: 'out-1' })
+    const consumed = await say(ctx, 'Burner nozzle cleaned and gas line purged', minutes(30), { quotedId: 'out-1' })
     expect(consumed).toBe(true)
     await settle(ctx)
     expect(ctx.reactions).toEqual([{ jid: QC, id: lastId(), emoji: '✅' }])
@@ -153,23 +153,23 @@ describe('production stop log in the QC group', () => {
     expect(last(ctx)).toEqual({
       number: QC,
       text: ensureTierraPrefix(
-        '✅ *Stop logged*: stopped 14:10, restarted 14:35, *25 min*.\nReason: power failure.\nRectified: UPS reset and generator put on auto.',
+        '✅ *Stop logged*: stopped 14:10, restarted 14:35, *25 min*.\nReason: burner tripping.\nRectified: Burner nozzle cleaned and gas line purged.',
       ),
       mentions: [],
     })
     expect(only(ctx)).toMatchObject({
       status: 'restarted',
       minutes: 25,
-      cause: 'power failure',
+      cause: 'burner tripping',
       causeSource: 'stop_post',
-      fix: 'UPS reset and generator put on auto',
+      fix: 'Burner nozzle cleaned and gas line purged',
       fixByJid: ANJALI,
       stoppedByJid: ANJALI,
       stoppedByName: 'Anjali Suresh',
       restartedByJid: VISHNU,
       restartedByName: 'Vishnupriya',
       causeClear: true,
-      causeCategory: 'power',
+      causeCategory: 'gas_burner',
       fixClear: true,
       causeAsks: 0,
       fixAsks: 1,
@@ -277,7 +277,7 @@ describe('production stop log in the QC group', () => {
 
   it('a stop restarted within the hour gets no 60-minute question', async () => {
     const ctx = await setup()
-    await say(ctx, 'Production stopped due to power failure', T0)
+    await say(ctx, 'Production stopped due to burner tripping', T0)
     await say(ctx, 'Restarted', minutes(8))
     await settle(ctx, minutes(120))
     expect(ctx.sent).toHaveLength(1)
@@ -294,17 +294,16 @@ describe('production stop log in the QC group', () => {
 
     const next = await setup()
     await say(next, 'Production stopped', T0)
-    await say(next, 'Production stopped due to power failure', minutes(20))
+    await say(next, 'Production stopped due to burner tripping', minutes(20))
     const [first, second] = [...next.stops.stops.values()].sort((a, b) => a.stoppedAt.getTime() - b.stoppedAt.getTime())
     expect(first).toMatchObject({ status: 'superseded', cause: null })
-    expect(second).toMatchObject({ status: 'open', cause: 'power failure' })
+    expect(second).toMatchObject({ status: 'open', cause: 'burner tripping' })
   })
 
-  it('ignores packing machine stops, other groups, groups without the process, and webhooks sent twice', async () => {
+  it('ignores other groups, groups without the process, and webhooks sent twice', async () => {
     const ctx = await setup()
-    await say(ctx, 'P2 stopped due to improper jaw cutting', T0)
-    await say(ctx, 'P2 restarted', minutes(5))
     await say(ctx, 'Production stopped', T0, { remoteJid: OTHER })
+    await say(ctx, 'Airleak observed in P2', T0, { remoteJid: OTHER })
     expect(ctx.stops.stops.size).toBe(0)
 
     const off = await setup({ processes: ['thickness_watch'] })
@@ -409,7 +408,7 @@ describe('making sure each stop has its time, a specific reason and what was rec
 
   it('asks again 30 minutes after a question nobody answered, and 30 minutes after "still checking"', async () => {
     const ctx = await setup()
-    await say(ctx, 'Production stopped due to power failure', T0)
+    await say(ctx, 'Production stopped due to burner tripping', T0)
     await say(ctx, 'Restarted', minutes(10), { sender: VISHNU, name: 'Vishnupriya' })
     await settle(ctx)
     await settle(ctx, minutes(39))
@@ -463,31 +462,31 @@ describe('making sure each stop has its time, a specific reason and what was rec
   })
 
   it('with TypeSafe: a reply with both the reason and the fix logs the stop', async () => {
-    const checkReply = fakeChecker({ 'Power tripped, reset the UPS': { kind: 'cause_and_fix', category: 'power' } })
+    const checkReply = fakeChecker({ 'Burner tripped, cleaned the nozzle': { kind: 'cause_and_fix', category: 'gas_burner' } })
     const ctx = await setup({ checkReply })
     await say(ctx, 'Production stopped', T0)
     await say(ctx, 'Restarted', minutes(15))
     await settle(ctx)
-    await say(ctx, 'Power tripped, reset the UPS', minutes(16), { quotedId: 'out-1' })
+    await say(ctx, 'Burner tripped, cleaned the nozzle', minutes(16), { quotedId: 'out-1' })
     await settle(ctx)
-    expect(checkReply).toHaveBeenCalledWith({ asked: 'cause', stopText: 'Production stopped', cause: null, reply: 'Power tripped, reset the UPS' })
-    expect(last(ctx).text).toBe(ensureTierraPrefix('✅ *Stop logged*: stopped 14:10, restarted 14:25, *15 min*.\nReason and fix: Power tripped, reset the UPS.'))
-    expect(only(ctx)).toMatchObject({ causeCategory: 'power', causeClear: true, fixClear: true, loggedAt: LOGGED_AT })
+    expect(checkReply).toHaveBeenCalledWith({ asked: 'cause', stopText: 'Production stopped', cause: null, reply: 'Burner tripped, cleaned the nozzle' })
+    expect(last(ctx).text).toBe(ensureTierraPrefix('✅ *Stop logged*: stopped 14:10, restarted 14:25, *15 min*.\nReason and fix: Burner tripped, cleaned the nozzle.'))
+    expect(only(ctx)).toMatchObject({ causeCategory: 'gas_burner', causeClear: true, fixClear: true, loggedAt: LOGGED_AT })
   })
 
   it('with TypeSafe: a vague fix the rules would take is asked about again, and "checking" waits', async () => {
     const checkReply = fakeChecker({
       'Corrective action initiated as per SOP': { specific: false },
       'checking with the electrician': { kind: 'not_known_yet', specific: false },
-      'power failure': { category: 'power' },
+      'burner tripping': { category: 'gas_burner' },
     })
     const ctx = await setup({ checkReply })
-    await say(ctx, 'Production stopped due to power failure', T0)
+    await say(ctx, 'Production stopped due to burner tripping', T0)
     await say(ctx, 'Restarted', minutes(20))
     await settle(ctx)
     // the stop post's reason is checked on the restart
-    expect(checkReply).toHaveBeenCalledWith({ asked: 'cause', stopText: 'Production stopped due to power failure', cause: null, reply: 'power failure' })
-    expect(only(ctx)).toMatchObject({ causeClear: true, causeCategory: 'power' })
+    expect(checkReply).toHaveBeenCalledWith({ asked: 'cause', stopText: 'Production stopped due to burner tripping', cause: null, reply: 'burner tripping' })
+    expect(only(ctx)).toMatchObject({ causeClear: true, causeCategory: 'gas_burner' })
 
     await say(ctx, 'Corrective action initiated as per SOP', minutes(22), { quotedId: 'out-1' })
     await settle(ctx)
@@ -502,7 +501,7 @@ describe('making sure each stop has its time, a specific reason and what was rec
   it('with TypeSafe unsure or failing, the rules decide', async () => {
     const unsure = fakeChecker({ done: { specific: true, specificConfidence: 0.3 } })
     const ctx = await setup({ checkReply: unsure })
-    await say(ctx, 'Production stopped due to power failure', T0)
+    await say(ctx, 'Production stopped due to burner tripping', T0)
     await say(ctx, 'Restarted', minutes(5))
     await settle(ctx)
     await say(ctx, 'done', minutes(6), { quotedId: 'out-1' })
@@ -511,12 +510,154 @@ describe('making sure each stop has its time, a specific reason and what was rec
 
     const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined)
     const failing = await setup({ checkReply: vi.fn(async () => Promise.reject(new Error('timeout'))) })
-    await say(failing, 'Production stopped due to power failure', T0)
+    await say(failing, 'Production stopped due to burner tripping', T0)
     await say(failing, 'Restarted', minutes(5))
     await settle(failing)
-    await say(failing, 'Generator started and UPS reset', minutes(6), { quotedId: 'out-1' })
+    await say(failing, 'Burner nozzle cleaned and reset', minutes(6), { quotedId: 'out-1' })
     await settle(failing)
     expect(last(failing).text).toContain('✅ *Stop logged*')
     errors.mockRestore()
+  })
+})
+
+describe('production incidents beyond the line stopping (JP 2026-12-04)', () => {
+  it('a power cut: no question, one line on the restart, and no 60-minute question', async () => {
+    const ctx = await setup()
+    await say(ctx, 'Production stopped due to power failure', T0)
+    await say(ctx, 'Restarted', minutes(25), { sender: VISHNU, name: 'Vishnupriya' })
+    await settle(ctx)
+    expect(ctx.sent).toEqual([
+      { number: QC, text: ensureTierraPrefix('⚡ *Power failure logged*: production stopped 14:10, restarted 14:35, *25 min*.'), mentions: [] },
+    ])
+    expect(only(ctx)).toMatchObject({ status: 'restarted', minutes: 25, causeClear: true, causeCategory: 'power', fix: null, loggedAt: LOGGED_AT })
+    await settle(ctx, minutes(120))
+    expect(ctx.sent).toHaveLength(1)
+
+    const long = await setup()
+    await say(long, 'Production stopped', T0)
+    await say(long, 'Due to power failure', minutes(2))
+    await settle(long, minutes(70))
+    expect(long.sent).toHaveLength(0)
+    expect(only(long)).toMatchObject({ status: 'open', remindedAt: expect.any(Date) })
+  })
+
+  it('a reason given as a power cut after the question logs the stop with no fix question', async () => {
+    const ctx = await setup()
+    await say(ctx, 'Production stopped', T0)
+    await say(ctx, 'Restarted', minutes(12))
+    await settle(ctx)
+    await say(ctx, 'Power failure, KSEB line', minutes(14), { quotedId: 'out-1' })
+    await settle(ctx)
+    expect(last(ctx).text).toBe(ensureTierraPrefix('⚡ *Power failure logged*: production stopped 14:10, restarted 14:22, *12 min*.'))
+    expect(only(ctx)).toMatchObject({ cause: 'Power failure, KSEB line', causeCategory: 'power', fix: null, loggedAt: LOGGED_AT })
+  })
+
+  it('a packing machine stop is logged like the line\'s: a bare "Restarted" closes the latest stop', async () => {
+    const ctx = await setup()
+    await say(ctx, 'P2 stopped', T0)
+    await say(ctx, 'Restarted', minutes(15), { sender: VISHNU, name: 'Vishnupriya' })
+    await settle(ctx)
+    expect(last(ctx).text).toBe(
+      ensureTierraPrefix('@919800000011 @919800000012 P2 stopped 14:10, restarted 14:25: *15 min*.\nWhat was the reason for stopping? Reply to this message.'),
+    )
+    await say(ctx, 'Film roll changed, eye mark sensor not reading', minutes(16), { quotedId: 'out-1' })
+    await settle(ctx)
+    await say(ctx, 'Cleaned the eye mark sensor and reset', minutes(18), { quotedId: 'out-2' })
+    await settle(ctx)
+    expect(last(ctx).text).toBe(
+      ensureTierraPrefix(
+        '✅ *Stop logged*: P2 stopped 14:10, restarted 14:25, *15 min*.\nReason: Film roll changed, eye mark sensor not reading.\nRectified: Cleaned the eye mark sensor and reset.',
+      ),
+    )
+    expect(only(ctx)).toMatchObject({ kind: 'machine_stop', machine: 'P2', status: 'restarted', loggedAt: LOGGED_AT })
+  })
+
+  it('"P1 restarted" closes P1, "Production restarted" the line, and "Production completed" both', async () => {
+    const ctx = await setup()
+    await say(ctx, 'Production stopped due to slicer blade damage', T0)
+    await say(ctx, 'P1 stopped due to printer error', minutes(5))
+    await say(ctx, 'P1 restarted', minutes(9))
+    let all = [...ctx.stops.stops.values()]
+    expect(all.find((stop) => stop.kind === 'machine_stop')).toMatchObject({ machine: 'P1', status: 'restarted', minutes: 4, cause: 'printer error' })
+    expect(all.find((stop) => stop.kind === 'production_stop')).toMatchObject({ status: 'open' })
+    await say(ctx, 'Production restarted', minutes(20))
+    all = [...ctx.stops.stops.values()]
+    expect(all.find((stop) => stop.kind === 'production_stop')).toMatchObject({ status: 'restarted', minutes: 20 })
+
+    const done = await setup()
+    await say(done, 'P3 stopped', T0)
+    await say(done, 'Production completed', minutes(30))
+    expect(only(done)).toMatchObject({ kind: 'machine_stop', status: 'completed' })
+  })
+
+  it('an incident with no restart: asked 15 minutes after the post, then what was done, then logged', async () => {
+    const ctx = await setup()
+    await say(ctx, 'Airleak observed in P2', T0)
+    await settle(ctx, minutes(14))
+    expect(ctx.sent).toHaveLength(0)
+    await settle(ctx, minutes(15))
+    expect(last(ctx)).toEqual({
+      number: QC,
+      text: ensureTierraPrefix('@919800000011 About "Airleak observed in P2" at 14:10.\nWhat caused it? Reply to this message.'),
+      mentions: ['919800000011'],
+    })
+    expect(await ctx.store.findMessage('out-1')).toMatchObject({ purpose: PRODUCTION_STOP_PURPOSE, subjectId: only(ctx).id })
+
+    await say(ctx, 'Jaw temperature dropped to 150', minutes(17), { quotedId: 'out-1' })
+    await settle(ctx)
+    expect(last(ctx).text).toBe(ensureTierraPrefix('@919800000011 Noted: Jaw temperature dropped to 150. What was done about it? Reply to this message.'))
+    // "Corrective action initiated" is vague: asked again, pointedly
+    await say(ctx, 'Corrective action initiated', minutes(18), { quotedId: 'out-2' })
+    await settle(ctx)
+    expect(last(ctx).text).toBe(
+      ensureTierraPrefix(
+        '@919800000011 What exactly was done? For example: a part replaced, a setting changed, the pouches repacked, staff put on sorting. Reply to this message.',
+      ),
+    )
+    await say(ctx, 'Raised the jaw temperature to 180 and repacked 40 pouches', minutes(20), { quotedId: 'out-3' })
+    await settle(ctx)
+    expect(last(ctx).text).toBe(
+      ensureTierraPrefix(
+        '✅ *Logged*: "Airleak observed in P2" at 14:10.\nReason: Jaw temperature dropped to 150.\nDone: Raised the jaw temperature to 180 and repacked 40 pouches.',
+      ),
+    )
+    expect(only(ctx)).toMatchObject({ kind: 'air_leak', machine: 'P2', status: 'reported', causeAsks: 1, fixAsks: 2, loggedAt: LOGGED_AT })
+  })
+
+  it('an incident whose reason and fix QC posts unprompted is logged quietly', async () => {
+    const ctx = await setup()
+    await say(ctx, 'Underweight observing in P1', T0)
+    await say(ctx, 'Due to auger speed drop', minutes(4))
+    await say(ctx, 'Changed the auger speed setting to 42', minutes(9))
+    await settle(ctx, minutes(16))
+    expect(ctx.sent).toHaveLength(0)
+    expect(only(ctx)).toMatchObject({ kind: 'weight', cause: 'auger speed drop', fix: 'Changed the auger speed setting to 42', loggedAt: LOGGED_AT })
+  })
+
+  it('the same alert posted again within 2 hours is one incident; a power cut behind an incident is logged quietly', async () => {
+    const ctx = await setup()
+    await say(ctx, 'Clusters are getting', T0)
+    await say(ctx, 'Clusters are getting continuously due to slicer conveyor water pump complaint', minutes(40))
+    await settle(ctx, minutes(41))
+    expect(only(ctx)).toMatchObject({ kind: 'clusters', cause: 'slicer conveyor water pump complaint' })
+    expect(ctx.sent).toHaveLength(1)
+    expect(last(ctx).text).toContain('About "Clusters are getting" at 14:10. Reason: slicer conveyor water pump complaint.\nWhat was done about it?')
+    await say(ctx, 'Clusters are getting', minutes(130))
+    expect(ctx.stops.stops.size).toBe(2)
+
+    const power = await setup()
+    await say(power, 'Drain conveyor is not working after power failure', T0)
+    await settle(power, minutes(60))
+    expect(power.sent).toHaveLength(0)
+    expect(only(power)).toMatchObject({ kind: 'machine_fault', cause: 'power failure', causeCategory: 'power', loggedAt: LOGGED_AT })
+  })
+
+  it('asks again 30 minutes after an incident question nobody answered', async () => {
+    const ctx = await setup()
+    await say(ctx, 'Metal detected in P2', T0)
+    await settle(ctx, minutes(15))
+    await settle(ctx, minutes(45))
+    expect(last(ctx).text).toBe(ensureTierraPrefix('@919800000011 No reply yet about "Metal detected in P2" at 14:10. What caused it? Reply to this message.'))
+    expect(only(ctx)).toMatchObject({ kind: 'metal', causeAsks: 2 })
   })
 })

@@ -46,7 +46,7 @@ export type AgentDeps = {
   agentBudgetMs?: number
   /** Slice-thickness SD from the QC group's caliper photos (thickness/workflow.ts). Absent: QC posts are not read. */
   thickness?: ThicknessDeps | null
-  /** Production stops posted in a group with the production_stops process (stops/workflow.ts). Absent: not logged. */
+  /** Production incidents posted in a group with the production_stops process (stops/workflow.ts). Absent: not logged. */
   productionStops?: ProductionStopDeps | null
   /** Hourly production reports read from a group with the production_hourly process (hourly/workflow.ts). Absent: not read. */
   productionHourly?: ProductionHourlyStore | null

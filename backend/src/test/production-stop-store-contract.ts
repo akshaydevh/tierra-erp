@@ -12,6 +12,8 @@ export function stopRow(id: string, minute: number, overrides: Partial<Productio
   return {
     id,
     groupJid: QC,
+    kind: 'production_stop',
+    machine: null,
     istDate: '2026-12-03',
     status: 'open',
     stoppedAt: at(minute),
@@ -64,6 +66,30 @@ export async function productionStopStoreContract(store: ProductionStopStore, ex
   await store.createStop(stopRow('ps-x', 50, { groupJid: OTHER }))
   expect((await store.latestStop(QC))?.id).toBe('ps-2')
   expect((await store.latestStop(OTHER))?.id).toBe('ps-x')
+
+  // incidents of other kinds and machines are kept apart; an incident's reason, fix and log can come with its post
+  const leak = stopRow('pi-1', 40, {
+    kind: 'air_leak',
+    machine: 'P2',
+    status: 'reported',
+    stopText: 'Airleak observed in P2',
+    fix: 'replaced the jaw heater',
+    fixMessageId: 'm-pi-1',
+    fixByJid: ANJALI,
+    loggedAt: at(41),
+  })
+  await store.createStop(leak)
+  await store.createStop(stopRow('pm-1', 45, { kind: 'machine_stop', machine: 'P1', stopText: 'P1 stopped' }))
+  expect(await store.getStop('pi-1')).toEqual(leak)
+  expect((await store.latestStop(QC))?.id).toBe('ps-2')
+  expect((await store.latestStop(QC, 'air_leak', 'P2'))?.id).toBe('pi-1')
+  expect(await store.latestStop(QC, 'air_leak', null)).toBeNull()
+  expect((await store.latestStop(QC, 'machine_stop', 'P1'))?.id).toBe('pm-1')
+  // posted, restarted or asked about since then, newest post first; another group's do not count
+  expect((await store.recentStops(QC, at(35))).map((row) => row.id)).toEqual(['pm-1', 'pi-1'])
+  expect((await store.recentStops(QC, at(0))).map((row) => row.id)).toEqual(['pm-1', 'pi-1', 'ps-2', 'ps-1'])
+  await store.saveStop({ ...stopRow('ps-1', 0, { cause: 'power failure', causeSource: 'stop_post', causeMessageId: 'm-ps-1', causeByJid: ANJALI }), askedAt: at(50) })
+  expect((await store.recentStops(QC, at(35))).map((row) => row.id)).toEqual(['pm-1', 'pi-1', 'ps-1'])
 
   // a restart claims an open stop once
   const restart = {

@@ -3,8 +3,9 @@ import { withTimeout } from '../agent/approval-intent'
 import { CONFIDENCE_FLOOR } from '../agent/classifiers'
 import { plain } from './rules'
 
-// Is a reply to Tierra AI's stop question an answer, and is it specific? (agreed with JP 2026-12-03)
-// A stop is logged only with the time stopped, a specific reason for stopping and what was specifically rectified.
+// Is a reply to Tierra AI's question about a production incident an answer, and is it specific? (agreed with JP
+// 2026-12-03, widened to all production incidents 2026-12-04). A stop is logged only with the time stopped, a specific
+// reason for stopping and what was specifically rectified; another incident with a specific reason and what was done.
 // TypeSafe answers three one-of-N questions about each reply in one call: what kind of reply it is, whether it is
 // specific or vague, and the cause's category. Without TYPESAFE_API_KEY, on a failure, or below the confidence floor,
 // the rules here decide. TypeSafe picks from the options only: it cannot cut a reply into its cause and its fix.
@@ -16,7 +17,7 @@ export type CauseCategory = 'power' | 'slicer' | 'gas_burner' | 'machine_fault' 
 export type ReplyInput = {
   /** What Tierra AI asked for. */
   asked: Field
-  /** QC's stop post, for context. */
+  /** QC's incident post ("Production stopped", "Airleak observed in P2"), for context. */
   stopText: string
   /** The reason already known, when the bot asked what was rectified. */
   cause: string | null
@@ -43,9 +44,9 @@ export type Judgement = {
 }
 
 const KIND_CRITERIA: Record<ReplyKind, string> = {
-  cause: 'Says why production stopped: what failed, ran out or had to be done (power failure, slicer bearing damage, low gas pressure, flavour change, bulk bags to complete). Not what was done about it.',
-  fix: 'Says what was done to fix or rectify it so production could restart (a part replaced, a machine reset, a setting changed, something cleaned, a cylinder changed).',
-  cause_and_fix: 'Says both why production stopped and what was done to fix it.',
+  cause: 'Says why it happened: why production or the machine stopped, or what caused the problem; what failed, ran out or had to be done (power failure, slicer bearing damage, low gas pressure, a worn jaw, ripened banana, flavour change, bulk bags to complete). Not what was done about it.',
+  fix: 'Says what was done to fix or deal with it (a part replaced, a machine reset, a setting changed, something cleaned, a cylinder changed, pouches repacked, staff put on sorting).',
+  cause_and_fix: 'Says both why it happened and what was done about it.',
   not_known_yet: 'Says the reason or the fix is not known yet, or is still being checked or worked on ("checking", "maintenance is looking at it", "will update").',
   question: 'Asks Tierra AI or someone in the group a question instead of answering.',
   other: 'Anything else: thanks, an acknowledgement, a greeting or unrelated chat.',
@@ -53,7 +54,7 @@ const KIND_CRITERIA: Record<ReplyKind, string> = {
 
 const SPECIFIC_CRITERIA = {
   specific:
-    'Says concretely what went wrong or what was done, and to what: names a machine, part, utility, material or action. For example "power failure", "slicer bearing damage", "low gas pressure", "flavour change", "replaced the slicer belt", "reset the UPS", "changed the gas cylinder", "cleaned the slicer blade".',
+    'Says concretely what went wrong or what was done, and to what: names a machine, part, utility, material or action. For example "power failure", "slicer bearing damage", "low gas pressure", "flavour change", "replaced the slicer belt", "reset the UPS", "changed the gas cylinder", "cleaned the slicer blade", "raised the jaw temperature", "2 ladies put on sorting".',
   vague:
     'Does not say what: only that something was wrong or that it is done. For example "done", "ok", "rectified", "solved", "corrected", "corrective action initiated", "maintenance informed", "issue", "machine problem", "technical problem", "the above mentioned issue".',
 } as const
@@ -70,8 +71,8 @@ const CATEGORY_CRITERIA: Record<CauseCategory, string> = {
 }
 
 const ANSWER_FOR: Record<Field, string> = {
-  cause: 'Tierra AI asked why production stopped (the reason for stopping).',
-  fix: 'Tierra AI asked what was rectified, that is what was done to fix the stop so production could restart.',
+  cause: 'Tierra AI asked why it happened (the reason for the stop or the problem).',
+  fix: 'Tierra AI asked what was rectified, that is what was done to fix or deal with it.',
 }
 
 /** The TypeSafe check; null without TYPESAFE_API_KEY. */
@@ -80,12 +81,12 @@ export function createReplyChecker(env: { typesafeApiKey: string }, timeoutMs = 
   const typesafe = new TypeSafeClient({ apiKey: env.typesafeApiKey })
   return async (input) => {
     const context =
-      'At a banana and tapioca chips factory, the QC team posts in a WhatsApp group when the production line stops and restarts. ' +
+      'At a banana and tapioca chips factory, the QC team posts production incidents in a WhatsApp group: the line or a packing machine stopping and restarting, packing defects (air leaks, weight, sealing, print), machine faults, late starts, poor chips (clusters, ripened, oily) and pouches dumped. ' +
       `${ANSWER_FOR[input.asked]} This is the reply to that question.`
     const response = await withTimeout(
       typesafe.systemOne({
         state: {
-          stopPost: input.stopText,
+          incidentPost: input.stopText,
           reasonAlreadyGiven: input.cause ?? '(none)',
           reply: input.reply,
         },
@@ -96,7 +97,7 @@ export function createReplyChecker(env: { typesafeApiKey: string }, timeoutMs = 
             SPECIFIC_CRITERIA,
           ),
           category: choice(
-            `${context} Which kind of reason for the stop is it? Use the reason already given when the reply is about the fix.`,
+            `${context} Which kind of reason is it? Use the reason already given when the reply is about the fix.`,
             CATEGORY_CRITERIA,
           ),
         },
@@ -160,7 +161,7 @@ export async function judgeReply(checker: ReplyChecker | null | undefined, input
   try {
     verdict = await checker(input)
   } catch (error) {
-    console.error('TypeSafe could not check a stop reply; the rules decide', error)
+    console.error('TypeSafe could not check an incident reply; the rules decide', error)
     return rules
   }
   const kindSure = verdict.kindConfidence >= CONFIDENCE_FLOOR

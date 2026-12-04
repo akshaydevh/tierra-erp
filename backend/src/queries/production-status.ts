@@ -2,11 +2,13 @@ import { productionDay, productionDayWindow } from '../domain/production-day'
 import type { ReportLine } from '../hourly/parse'
 import { isIsoDay, num, numOrNull, text, timestamp, type SapSql } from '../sap/db'
 import type { CauseCategory } from '../stops/reply-check'
+import { isPowerFailure, type IncidentKind } from '../stops/rules'
 
 // The production line as QC reports it on WhatsApp, one production day at a time (07:00 to 07:00 India time, see
-// domain/production-day.ts): the production stops (stops/, table production_stops) and the hourly production reports
-// (hourly/, production_hourly_reports and _runs). A stop counts for the day of its stop post, a report for the day it
-// was posted. The tables' ist_date columns are calendar days and are not used here. For today, also whether the line
+// domain/production-day.ts): the production incidents (stops/, table production_stops: the line's stops, packing
+// machine stops and QC's other incident posts) and the hourly production reports (hourly/, production_hourly_reports
+// and _runs). An incident counts for the day it was posted, a report for the day it was posted. The line's state and
+// its time stopped come from the line's own stops only. The tables' ist_date columns are calendar days and are not used here. For today, also whether the line
 // is running or stopped now, read from the latest stop and the latest run.
 
 /** A stop with no restart for this long is not taken as the line's state now (the stop log leaves it as stale). */
@@ -26,10 +28,15 @@ export type LineNow = {
   endedAt: string | null
 }
 
-export type StopStatus = 'open' | 'restarted' | 'completed' | 'superseded' | 'stale'
+export type StopStatus = 'open' | 'restarted' | 'completed' | 'superseded' | 'stale' | 'reported'
 
 export type StatusStop = {
   id: string
+  kind: IncidentKind
+  /** The packing machine(s): "P2", "P1+P2"; null for the line or when the post names none. */
+  machine: string | null
+  /** QC's post. */
+  text: string
   status: StopStatus
   stoppedAt: string
   restartedAt: string | null
@@ -47,8 +54,10 @@ export type StatusStop = {
   fixClear: boolean | null
   /** When the time stopped, a specific reason and a specific fix were all in. */
   loggedAt: string | null
-  /** What is still needed for the stop to be logged. */
+  /** What is still needed for it to be logged. */
   missing: Array<'reason' | 'fix'>
+  /** A power cut: kept with no question asked. */
+  powerFailure: boolean
 }
 
 export type StatusReport = {
@@ -91,6 +100,7 @@ export type ProductionStatusDay = {
   }
   reports: StatusReport[]
   stops: StatusStop[]
+  /** The line's stops. */
   stopped: {
     count: number
     /** Minutes stopped in the production day, counting a stop still open until now. */
@@ -99,7 +109,11 @@ export type ProductionStatusDay = {
     logged: number
     open: number
   }
-  /** Time stopped by kind of reason, most first. */
+  /** Packing machine stops: how many, and the minutes stopped of those restarted or still open. */
+  machines: { count: number; minutes: number }
+  /** Every incident: how many, how many can be logged (restarted stops and incidents with no restart), how many are. */
+  incidents: { count: number; loggable: number; logged: number }
+  /** The line's time stopped by kind of reason, most first. */
   reasons: Array<{ category: CauseCategory | 'not_given'; stops: number; minutes: number }>
 }
 
@@ -127,11 +141,15 @@ function stopFrom(row: Record<string, unknown>, now: Date, dayEnd: Date): Status
   const causeClear = clear(row.cause_clear)
   const fix = text(row.fix)
   const fixClear = clear(row.fix_clear)
+  const powerFailure = isPowerFailure(cause)
   const missing: StatusStop['missing'] = []
-  if ((status === 'open' || status === 'restarted') && (!cause || causeClear === false)) missing.push('reason')
-  if (status === 'restarted' && (!fix || fixClear === false)) missing.push('fix')
+  if (!powerFailure && (status === 'open' || status === 'restarted' || status === 'reported') && (!cause || causeClear === false)) missing.push('reason')
+  if (!powerFailure && (status === 'restarted' || status === 'reported') && (!fix || fixClear === false)) missing.push('fix')
   return {
     id: String(row.id),
+    kind: (text(row.kind) ?? 'production_stop') as IncidentKind,
+    machine: text(row.machine),
+    text: text(row.stop_text) ?? '',
     status,
     stoppedAt: stoppedAt.toISOString(),
     restartedAt,
@@ -146,6 +164,7 @@ function stopFrom(row: Record<string, unknown>, now: Date, dayEnd: Date): Status
     fixClear,
     loggedAt: timestamp(row.logged_at),
     missing,
+    powerFailure,
   }
 }
 
@@ -170,8 +189,8 @@ function reportFrom(row: Record<string, unknown>): StatusReport {
 /** Whether the line is stopped, running or idle now, from the latest stop, restart, run and report in any group. */
 export async function lineNow(sql: SapSql, now: Date): Promise<LineNow> {
   const [[stop], [restart], [run], [report]] = await Promise.all([
-    sql`select status, stopped_at, closed_at, cause from production_stops order by stopped_at desc limit 1`,
-    sql`select max(restarted_at) as restarted_at from production_stops`,
+    sql`select status, stopped_at, closed_at, cause from production_stops where kind = 'production_stop' order by stopped_at desc limit 1`,
+    sql`select max(restarted_at) as restarted_at from production_stops where kind = 'production_stop'`,
     sql`select status, started_at, closed_at from production_hourly_runs order by started_at desc limit 1`,
     sql`select posted_at from production_hourly_reports order by posted_at desc limit 1`,
   ])
@@ -217,7 +236,10 @@ export async function productionStatusDay(sql: SapSql, asked: string | null | un
       order by posted_at`,
     date === today ? lineNow(sql, now) : Promise.resolve(null),
   ])
-  const stops = stopRows.map((row) => stopFrom(row, now, to))
+  const incidents = stopRows.map((row) => stopFrom(row, now, to))
+  const stops = incidents.filter((stop) => stop.kind === 'production_stop')
+  const machineStops = incidents.filter((stop) => stop.kind === 'machine_stop')
+  const counts = (stop: StatusStop) => stop.status === 'open' || stop.status === 'restarted'
   const reports = reportRows.map(reportFrom)
 
   const counted = reports.filter((report) => report.deltaKg !== null)
@@ -251,13 +273,22 @@ export async function productionStatusDay(sql: SapSql, asked: string | null | un
       runTotalKg: last?.totalKg ?? null,
     },
     reports,
-    stops,
+    stops: incidents,
     stopped: {
       count: stops.length,
-      minutes: rounded(stops.reduce((sum, stop) => sum + (stop.status === 'open' || stop.status === 'restarted' ? (stop.minutes ?? 0) : 0), 0)),
+      minutes: rounded(stops.reduce((sum, stop) => sum + (counts(stop) ? (stop.minutes ?? 0) : 0), 0)),
       restarted: stops.filter((stop) => stop.status === 'restarted').length,
       logged: stops.filter((stop) => stop.loggedAt).length,
       open: stops.filter((stop) => stop.status === 'open').length,
+    },
+    machines: {
+      count: machineStops.length,
+      minutes: rounded(machineStops.reduce((sum, stop) => sum + (counts(stop) ? (stop.minutes ?? 0) : 0), 0)),
+    },
+    incidents: {
+      count: incidents.length,
+      loggable: incidents.filter((stop) => stop.status === 'restarted' || stop.status === 'reported').length,
+      logged: incidents.filter((stop) => stop.loggedAt).length,
     },
     reasons: [...reasons.entries()]
       .map(([category, entry]) => ({ category, stops: entry.stops, minutes: rounded(entry.minutes) }))
