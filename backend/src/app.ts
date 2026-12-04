@@ -88,6 +88,7 @@ import { normalizePhone } from './whatsapp/people'
 import { HairnetCheckError, type HairnetCheck } from './vision/hairnet'
 import { peelingRoutes, type PeelingIngest } from './peeling/ingest'
 import { peelingDay } from './queries/peeling'
+import { productionStatusDay } from './queries/production-status'
 import { GROUP_PROCESSES, GROUP_PROCESS_IDS, groupProcesses, type GroupProcessId } from './domain/group-processes'
 import {
   categoryNameSchema,
@@ -495,6 +496,13 @@ export function createApp(deps: AppDeps) {
     const asked = c.req.query('date')
     if (asked && !isIsoDay(asked)) return c.json({ error: 'Use a date like 2026-07-23' }, 400)
     return c.json(await peelingDay(sap, asked))
+  })
+
+  /** The production line as QC posts it on WhatsApp (stops and hourly reports): one India day, today by default. */
+  app.get('/api/production-status', async (c) => {
+    const asked = c.req.query('date')
+    if (asked && !isIsoDay(asked)) return c.json({ error: 'Use a date like 2026-07-23' }, 400)
+    return c.json(await productionStatusDay(sap, asked, deps.now()))
   })
 
   /** Peeler categories (Male, Female...): everyone reads them; the admin and the manager make and change them. */

@@ -1353,3 +1353,58 @@ export type PeelingResponse = {
     lastError: string | null
   } | null
 } & PeelingKg
+
+// Production status: the line as QC posts it on WhatsApp (GET /api/production-status, backend/src/queries/production-status.ts).
+
+export type StopReasonCategory = 'power' | 'slicer' | 'gas_burner' | 'machine_fault' | 'manpower' | 'material' | 'planned' | 'other'
+
+export type LineNow = {
+  state: 'stopped' | 'running' | 'idle'
+  since: string | null
+  cause: string | null
+  lastReportAt: string | null
+  endedAt: string | null
+}
+
+export type ProductionStop = {
+  id: string
+  status: 'open' | 'restarted' | 'completed' | 'superseded' | 'stale'
+  stoppedAt: string
+  restartedAt: string | null
+  minutes: number | null
+  stoppedBy: string | null
+  restartedBy: string | null
+  cause: string | null
+  causeClear: boolean | null
+  causeCategory: StopReasonCategory | null
+  fix: string | null
+  fixClear: boolean | null
+  loggedAt: string | null
+  missing: Array<'reason' | 'fix'>
+}
+
+export type HourlyReport = {
+  id: string
+  postedAt: string
+  by: string | null
+  fromText: string | null
+  closing: boolean
+  totalKg: number
+  deltaKg: number | null
+  minutes: number | null
+  kgPerHour: number | null
+  bulkBags: number | null
+  lines: Array<{ brand: string | null; grams: number; variant: string | null; pouches: number; kg: number }>
+}
+
+export type ProductionStatusResponse = {
+  date: string
+  today: string
+  firstDay: string | null
+  now: LineNow | null
+  output: { kg: number; minutes: number; kgPerHour: number | null; reports: number; lastReportAt: string | null; runTotalKg: number | null }
+  reports: HourlyReport[]
+  stops: ProductionStop[]
+  stopped: { count: number; minutes: number; restarted: number; logged: number; open: number }
+  reasons: Array<{ category: StopReasonCategory | 'not_given'; stops: number; minutes: number }>
+}

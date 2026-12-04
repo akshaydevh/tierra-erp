@@ -1,0 +1,244 @@
+import { istToday } from '../agent/refs'
+import type { ReportLine } from '../hourly/parse'
+import { day, isIsoDay, num, numOrNull, text, timestamp, type SapSql } from '../sap/db'
+import type { CauseCategory } from '../stops/reply-check'
+
+// The production line as QC reports it on WhatsApp, one India day at a time: the production stops (stops/, table
+// production_stops) and the hourly production reports (hourly/, production_hourly_reports and _runs). For today, also
+// whether the line is running or stopped now, read from the latest stop and the latest run.
+
+/** A stop with no restart for this long is not taken as the line's state now (the stop log leaves it as stale). */
+const STALE_MS = 12 * 60 * 60_000
+
+export type LineState = 'stopped' | 'running' | 'idle'
+
+export type LineNow = {
+  state: LineState
+  /** stopped: when it stopped; running: when the run started or production last restarted; idle: null. */
+  since: string | null
+  /** The reason posted for the stop the line is in. */
+  cause: string | null
+  /** The latest hourly report, any day. */
+  lastReportAt: string | null
+  /** idle: when production last ended (a closing report or "Production completed"). */
+  endedAt: string | null
+}
+
+export type StopStatus = 'open' | 'restarted' | 'completed' | 'superseded' | 'stale'
+
+export type StatusStop = {
+  id: string
+  status: StopStatus
+  stoppedAt: string
+  restartedAt: string | null
+  /** Minutes stopped; for a stop still open, the minutes so far. Null when no restart was posted. */
+  minutes: number | null
+  stoppedBy: string | null
+  restartedBy: string | null
+  cause: string | null
+  /** Whether the reason is specific; null until it is checked. */
+  causeClear: boolean | null
+  causeCategory: CauseCategory | null
+  fix: string | null
+  fixClear: boolean | null
+  /** When the time stopped, a specific reason and a specific fix were all in. */
+  loggedAt: string | null
+  /** What is still needed for the stop to be logged. */
+  missing: Array<'reason' | 'fix'>
+}
+
+export type StatusReport = {
+  id: string
+  postedAt: string
+  by: string | null
+  /** "9:45 am": the run's start as the report's header gives it. */
+  fromText: string | null
+  closing: boolean
+  /** The run's total so far. */
+  totalKg: number
+  /** kg since the run's previous report (or its start, for the first report). */
+  deltaKg: number | null
+  minutes: number | null
+  kgPerHour: number | null
+  bulkBags: number | null
+  lines: ReportLine[]
+}
+
+export type ProductionStatusDay = {
+  date: string
+  /** Today in India. */
+  today: string
+  /** The first day with a stop or a report. */
+  firstDay: string | null
+  /** Null for a day other than today. */
+  now: LineNow | null
+  output: {
+    /** kg reported that day: the sum of each report's kg since the one before. */
+    kg: number
+    minutes: number
+    kgPerHour: number | null
+    reports: number
+    lastReportAt: string | null
+    /** The latest report's run total. */
+    runTotalKg: number | null
+  }
+  reports: StatusReport[]
+  stops: StatusStop[]
+  stopped: {
+    count: number
+    /** Minutes stopped, counting a stop still open until now. */
+    minutes: number
+    restarted: number
+    logged: number
+    open: number
+  }
+  /** Time stopped by kind of reason, most first. */
+  reasons: Array<{ category: CauseCategory | 'not_given'; stops: number; minutes: number }>
+}
+
+const minutesBetween = (from: Date, to: Date) => Math.round((to.getTime() - from.getTime()) / 6_000) / 10
+const rounded = (value: number) => Math.round(value * 10) / 10
+
+function linesFrom(value: unknown): ReportLine[] {
+  const parsed = typeof value === 'string' ? (JSON.parse(value) as unknown) : value
+  return Array.isArray(parsed) ? (parsed as ReportLine[]) : []
+}
+
+function clear(value: unknown): boolean | null {
+  return value === null || value === undefined ? null : Boolean(value)
+}
+
+function stopFrom(row: Record<string, unknown>, now: Date): StatusStop {
+  const status = String(row.status) as StopStatus
+  const stoppedAt = new Date(row.stopped_at as Date)
+  const cause = text(row.cause)
+  const causeClear = clear(row.cause_clear)
+  const fix = text(row.fix)
+  const fixClear = clear(row.fix_clear)
+  const missing: StatusStop['missing'] = []
+  if ((status === 'open' || status === 'restarted') && (!cause || causeClear === false)) missing.push('reason')
+  if (status === 'restarted' && (!fix || fixClear === false)) missing.push('fix')
+  return {
+    id: String(row.id),
+    status,
+    stoppedAt: stoppedAt.toISOString(),
+    restartedAt: timestamp(row.restarted_at),
+    minutes: status === 'open' ? Math.max(0, minutesBetween(stoppedAt, now)) : numOrNull(row.minutes),
+    stoppedBy: text(row.stopped_by_name),
+    restartedBy: text(row.restarted_by_name),
+    cause,
+    causeClear,
+    causeCategory: (text(row.cause_category) as CauseCategory | null) ?? null,
+    fix,
+    fixClear,
+    loggedAt: timestamp(row.logged_at),
+    missing,
+  }
+}
+
+function reportFrom(row: Record<string, unknown>): StatusReport {
+  const deltaKg = numOrNull(row.delta_kg)
+  const minutes = numOrNull(row.minutes)
+  return {
+    id: String(row.id),
+    postedAt: timestamp(row.posted_at) as string,
+    by: text(row.sender_name),
+    fromText: text(row.from_text),
+    closing: Boolean(row.closing),
+    totalKg: num(row.total_kg),
+    deltaKg,
+    minutes,
+    kgPerHour: deltaKg !== null && minutes ? rounded((deltaKg / minutes) * 60) : null,
+    bulkBags: numOrNull(row.bulk_bags),
+    lines: linesFrom(row.lines),
+  }
+}
+
+/** Whether the line is stopped, running or idle now, from the latest stop, restart, run and report in any group. */
+export async function lineNow(sql: SapSql, now: Date): Promise<LineNow> {
+  const [[stop], [restart], [run], [report]] = await Promise.all([
+    sql`select status, stopped_at, closed_at, cause from production_stops order by stopped_at desc limit 1`,
+    sql`select max(restarted_at) as restarted_at from production_stops`,
+    sql`select status, started_at, closed_at from production_hourly_runs order by started_at desc limit 1`,
+    sql`select posted_at from production_hourly_reports order by posted_at desc limit 1`,
+  ])
+  const lastReportAt = timestamp(report?.posted_at)
+  const recent = (at: unknown) => at != null && now.getTime() - new Date(at as Date).getTime() < STALE_MS
+  if (stop?.status === 'open' && recent(stop.stopped_at)) {
+    return { state: 'stopped', since: timestamp(stop.stopped_at), cause: text(stop.cause), lastReportAt, endedAt: null }
+  }
+  const restartedAt = recent(restart?.restarted_at) ? new Date(restart.restarted_at as Date) : null
+  if (run?.status === 'open') {
+    const startedAt = new Date(run.started_at as Date)
+    const since = restartedAt && restartedAt > startedAt ? restartedAt : startedAt
+    return { state: 'running', since: since.toISOString(), cause: null, lastReportAt, endedAt: null }
+  }
+  // production ended: the run's closing report, or "Production completed" during a stop
+  const ends = [run?.closed_at, stop?.status === 'completed' ? stop.closed_at : null]
+    .filter((at) => at != null)
+    .map((at) => new Date(at as Date))
+    .sort((a, b) => b.getTime() - a.getTime())
+  const ended = ends[0] ?? null
+  if (restartedAt && (!ended || ended < restartedAt)) {
+    return { state: 'running', since: restartedAt.toISOString(), cause: null, lastReportAt, endedAt: null }
+  }
+  return { state: 'idle', since: null, cause: null, lastReportAt, endedAt: ended ? ended.toISOString() : null }
+}
+
+/** One India day of production as QC posted it. Without a date: today. */
+export async function productionStatusDay(sql: SapSql, asked: string | null | undefined, now: Date = new Date()): Promise<ProductionStatusDay> {
+  const today = istToday(now)
+  const date = isIsoDay(asked) ? asked : today
+  const [[range], stopRows, reportRows, current] = await Promise.all([
+    sql`select least((select min(ist_date) from production_stops), (select min(ist_date) from production_hourly_reports)) as first_day`,
+    sql`select * from production_stops where ist_date = ${date}::date order by stopped_at`,
+    sql`
+      select id, posted_at, sender_name, from_text, closing, total_kg, delta_kg, minutes, bulk_bags, lines
+      from production_hourly_reports where ist_date = ${date}::date order by posted_at`,
+    date === today ? lineNow(sql, now) : Promise.resolve(null),
+  ])
+  const stops = stopRows.map((row) => stopFrom(row, now))
+  const reports = reportRows.map(reportFrom)
+
+  const counted = reports.filter((report) => report.deltaKg !== null)
+  const outputKg = counted.reduce((sum, report) => sum + (report.deltaKg ?? 0), 0)
+  const outputMinutes = counted.reduce((sum, report) => sum + (report.minutes ?? 0), 0)
+  const last = reports.at(-1) ?? null
+
+  const reasons = new Map<CauseCategory | 'not_given', { stops: number; minutes: number }>()
+  for (const stop of stops) {
+    if (stop.status === 'superseded' || stop.status === 'stale' || stop.status === 'completed') continue
+    const key = stop.cause && stop.causeClear !== false ? (stop.causeCategory ?? 'other') : 'not_given'
+    const entry = reasons.get(key) ?? { stops: 0, minutes: 0 }
+    entry.stops += 1
+    entry.minutes += stop.minutes ?? 0
+    reasons.set(key, entry)
+  }
+
+  return {
+    date,
+    today,
+    firstDay: day(range?.first_day),
+    now: current,
+    output: {
+      kg: rounded(outputKg),
+      minutes: rounded(outputMinutes),
+      kgPerHour: outputMinutes > 0 ? rounded((outputKg / outputMinutes) * 60) : null,
+      reports: reports.length,
+      lastReportAt: last?.postedAt ?? null,
+      runTotalKg: last?.totalKg ?? null,
+    },
+    reports,
+    stops,
+    stopped: {
+      count: stops.length,
+      minutes: rounded(stops.reduce((sum, stop) => sum + (stop.status === 'open' || stop.status === 'restarted' ? (stop.minutes ?? 0) : 0), 0)),
+      restarted: stops.filter((stop) => stop.status === 'restarted').length,
+      logged: stops.filter((stop) => stop.loggedAt).length,
+      open: stops.filter((stop) => stop.status === 'open').length,
+    },
+    reasons: [...reasons.entries()]
+      .map(([category, entry]) => ({ category, stops: entry.stops, minutes: rounded(entry.minutes) }))
+      .sort((a, b) => b.minutes - a.minutes || b.stops - a.stops),
+  }
+}

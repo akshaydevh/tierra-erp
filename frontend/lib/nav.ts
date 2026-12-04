@@ -16,6 +16,7 @@ export const navItems: NavItem[] = [
   { href: '/approvals', label: 'Approvals', icon: 'seal' },
   { href: '/orders', label: 'Orders', icon: 'clipboard', group: 'Operations' },
   { href: '/production', label: 'Production', icon: 'factory' },
+  { href: '/production-status', label: 'Production status', icon: 'pulse' },
   { href: '/peeling', label: 'Peeling', icon: 'scale' },
   { href: '/procurement', label: 'Procurement', icon: 'bag' },
   { href: '/dispatch', label: 'Dispatch', icon: 'truck' },
