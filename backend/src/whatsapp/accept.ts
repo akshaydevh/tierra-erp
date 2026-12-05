@@ -9,6 +9,7 @@ import { noteThicknessPost } from '../thickness/workflow'
 import { notePeelingDone } from '../workflows/peeling-report'
 import { isBotEcho } from './brand'
 import { enrichIdentity, learnIdentities, learnParticipants, unmappedMentions } from './identity'
+import { readSealedEdit } from './message-secret'
 import { resolvePeople } from './people'
 import {
   audienceFor,
@@ -133,6 +134,15 @@ export async function acceptWebhook(
   if (event.type === 'change') {
     // a deleted or edited post: only hourly production reports follow one so far (hourly/workflow.ts)
     await noteHourlyChange(deps, event.change)
+    return { status: 200, body: { ok: true } }
+  }
+  if (event.type === 'sealed-edit') {
+    // an edit sent sealed (most edits now): opened with the edited message the gateway saved, then as any edit
+    const change = await readSealedEdit(deps.evolution, event.edit).catch((error: unknown) => {
+      console.error('Could not read a sealed WhatsApp edit', error)
+      return null
+    })
+    if (change) await noteHourlyChange(deps, change)
     return { status: 200, body: { ok: true } }
   }
   if (event.type !== 'message') return { status: 200, body: { ok: true } }

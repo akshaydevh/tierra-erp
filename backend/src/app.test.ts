@@ -72,6 +72,10 @@ class FakeEvolution implements EvolutionClient {
     this.webhookSets += 1
   }
 
+  async findMessage() {
+    return null
+  }
+
   async sendReaction(remoteJid: string, messageId: string, fromMe: boolean, emoji: string) {
     this.reactions.push({ remoteJid, messageId, fromMe, emoji })
   }

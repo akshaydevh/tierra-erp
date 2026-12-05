@@ -142,6 +142,15 @@ describe('HttpEvolution', () => {
     expect(calls[0]?.body).toEqual({ webhook })
   })
 
+  it('finds a saved message by its id, or none', async () => {
+    const saved = { key: { id: 'AC1D7', remoteJid: '120363000000003@g.us' }, message: { conversation: 'report' } }
+    const calls = mockFetch([{ messages: { total: 1, pages: 1, currentPage: 1, records: [saved] } }, { messages: { total: 0, records: [] } }])
+    const evolution = new HttpEvolution(env)
+    expect(await evolution.findMessage('AC1D7')).toEqual(saved)
+    expect(calls[0]).toMatchObject({ url: 'http://evolution.internal:8080/chat/findMessages/tierra', method: 'POST', body: { where: { key: { id: 'AC1D7' } } } })
+    expect(await evolution.findMessage('GONE')).toBeNull()
+  })
+
   it('creates the instance with base64 off in the webhook', async () => {
     const calls = mockFetch([{}, { qrcode: { base64: 'data:image/png;base64,QQ==' } }, {}])
     const created = await new HttpEvolution(env).createInstance()

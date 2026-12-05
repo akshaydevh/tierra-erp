@@ -63,6 +63,8 @@ export interface EvolutionClient {
   fetchGroupParticipants(groupJid: string): Promise<GroupParticipant[]>
   /** Points the existing instance's webhook at this backend. */
   ensureWebhook(): Promise<void>
+  /** A message as the gateway saved it (key, message, messageTimestamp…), or null when it has none by that id. */
+  findMessage(messageId: string): Promise<unknown>
 }
 
 function record(value: unknown): Record<string, unknown> | null {
@@ -223,6 +225,18 @@ export class HttpEvolution implements EvolutionClient {
       method: 'POST',
       body: JSON.stringify({ webhook: this.webhookBody() }),
     })
+  }
+
+  async findMessage(messageId: string): Promise<unknown> {
+    const data = record(
+      await this.request(`/chat/findMessages/${INSTANCE_NAME}`, {
+        method: 'POST',
+        body: JSON.stringify({ where: { key: { id: messageId } } }),
+      }),
+    )
+    // Evolution 2.3.7 answers { messages: { total, pages, currentPage, records } }
+    const records = record(data?.messages)?.records ?? data?.records
+    return Array.isArray(records) ? (records[0] ?? null) : null
   }
 
   async sendText(number: string, raw: string, mentionPhones: string[] = []): Promise<SentText> {

@@ -57,11 +57,30 @@ export type MessageChange = {
   at: Date | null
 }
 
+/**
+ * An edit WhatsApp sent sealed (a secretEncryptedMessage of type MESSAGE_EDIT, as phones now send most edits): the
+ * gateway cannot read it, so it comes as a "messages.upsert" and is opened with the edited message's secret
+ * (whatsapp/message-secret.ts).
+ */
+export type SealedEdit = {
+  /** The message edited. */
+  targetId: string
+  remoteJid: string
+  /** The editor's JIDs as the upsert names them (LID and phone). */
+  editorJids: string[]
+  /** The sealed payload and its IV, as the gateway gives bytes (base64 or a serialised Buffer). */
+  encPayload: unknown
+  encIv: unknown
+  /** When the edit arrived. */
+  at: Date | null
+}
+
 export type WebhookEvent =
   | { type: 'qr'; qr: string | null }
   | { type: 'connection'; state: string; phone: string | null }
   | { type: 'message'; message: IncomingMessage }
   | { type: 'change'; change: MessageChange }
+  | { type: 'sealed-edit'; edit: SealedEdit }
   | { type: 'ignore' }
 
 function record(value: unknown): Record<string, unknown> | null {
@@ -219,6 +238,43 @@ function readProtocolChange(protocol: Record<string, unknown> | null): MessageCh
   return null
 }
 
+/** A message time in seconds (a number, digits, or a protobuf Long { low, high }). */
+function seconds(value: unknown): Date | null {
+  const long = record(value)
+  const s =
+    typeof value === 'number'
+      ? value
+      : typeof value === 'string' && /^\d+$/.test(value)
+        ? Number(value)
+        : typeof long?.low === 'number' && typeof long.high === 'number'
+          ? long.high * 2 ** 32 + (long.low >>> 0)
+          : null
+  return s && s > 0 ? new Date(s * 1000) : null
+}
+
+/** An upserted secretEncryptedMessage that seals an edit (secretEncType 2, MESSAGE_EDIT); other kinds are not edits. */
+function readSealedEdit(container: Record<string, unknown>, remoteJid: string): SealedEdit | null {
+  const sealed = record(record(container.message)?.secretEncryptedMessage)
+  if (!sealed || (sealed.secretEncType !== 2 && sealed.secretEncType !== 'MESSAGE_EDIT')) return null
+  const targetId = stringOf(record(sealed.targetMessageKey)?.id)
+  if (!targetId) return null
+  const key = record(container.key)
+  const named = [key?.participant, key?.participantAlt, container.participant, container.participantAlt]
+  const editorJids = named.map(stringOf).filter((jid): jid is string => jid !== null)
+  // in a personal chat the editor is the chat (an edit of the bot's own needs no reading)
+  if (editorJids.length === 0 && key?.fromMe !== true) {
+    editorJids.push(...[remoteJid, stringOf(key?.remoteJidAlt)].filter((jid): jid is string => jid !== null))
+  }
+  return {
+    targetId,
+    remoteJid,
+    editorJids: [...new Set(editorJids)],
+    encPayload: sealed.encPayload,
+    encIv: sealed.encIv,
+    at: seconds(container.messageTimestamp),
+  }
+}
+
 /** Evolution's "messages.delete": the deleted message's key, spread or as `key`, with status DELETED. */
 function readDelete(data: unknown): MessageChange | null {
   const row = record(data)
@@ -321,6 +377,8 @@ export function parseWebhook(body: unknown): WebhookEvent {
   const id = stringOf(key?.id)
   const remoteJid = stringOf(key?.remoteJid)
   if (!id || !remoteJid) return { type: 'ignore' }
+  const sealed = readSealedEdit(message, remoteJid)
+  if (sealed) return { type: 'sealed-edit', edit: sealed }
   const text = readText(message)
   const quote = readQuote(message)
   return {

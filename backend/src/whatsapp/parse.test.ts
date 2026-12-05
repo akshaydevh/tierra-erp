@@ -136,6 +136,26 @@ describe('parseWebhook deletes and edits', () => {
     expect(extended).toMatchObject({ type: 'change', change: { kind: 'edit', targetId: 'R3', text: 'fixed' } })
   })
 
+  it('reads an edit sent sealed (secretEncryptedMessage) from messages.upsert, for opening with the secret', () => {
+    const LID = '211234567890123@lid'
+    const PHONE = '919800000012@s.whatsapp.net'
+    const upsert = (secretEncType: unknown) =>
+      event('messages.upsert', {
+        key: { id: 'E1', fromMe: false, remoteJid: GROUP, participant: LID, addressingMode: 'lid', participantAlt: PHONE },
+        message: { secretEncryptedMessage: { targetMessageKey: { id: 'R6', fromMe: false, remoteJid: GROUP }, encPayload: 'cGF5bG9hZA==', encIv: 'aXY=', secretEncType } },
+        messageType: 'secretEncryptedMessage',
+        messageTimestamp: 1796476894,
+      })
+    for (const type of ['MESSAGE_EDIT', 2]) {
+      expect(upsert(type)).toEqual({
+        type: 'sealed-edit',
+        edit: { targetId: 'R6', remoteJid: GROUP, editorJids: [LID, PHONE], encPayload: 'cGF5bG9hZA==', encIv: 'aXY=', at: new Date(1796476894000) },
+      })
+    }
+    // an event's edit (EVENT_EDIT) is not a message edit: it stays a message, as before
+    expect(upsert('EVENT_EDIT')).toMatchObject({ type: 'message', message: { id: 'E1' } })
+  })
+
   it('reads messages.delete, and ignores other protocol messages', () => {
     expect(event('messages.delete', { id: 'R4', remoteJid: GROUP, fromMe: false, status: 'DELETED' })).toEqual({
       type: 'change',

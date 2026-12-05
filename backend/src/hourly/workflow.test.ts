@@ -3,6 +3,8 @@ import type { AgentDeps } from '../agent/deps'
 import { ensureTierraPrefix } from '../agent/send'
 import { MemoryStore } from '../db/memory'
 import { runDueJobs } from '../jobs/worker'
+import { sealedEdit } from '../test/sealed-edit'
+import { acceptWebhook } from '../whatsapp/accept'
 import type { EvolutionClient, GroupParticipant } from '../whatsapp/evolution'
 import type { IncomingMessage } from '../whatsapp/parse'
 import { MemoryProductionHourlyStore } from './store'
@@ -477,5 +479,34 @@ describe('a report QC deleted or edited (5 Dec 2026)', () => {
     expect(await ctx.hourly.getReport(`phrep-${typo.id}`)).toMatchObject({ deletedAt: null, editedAt: null, totalKg: 1304.1 })
     await noteHourlyChange(ctx.deps, { kind: 'edit', targetId: typo.id, remoteJid: PRODUCTION, text: 'wrong group, sorry', at: day5('12:19') })
     expect((await ctx.hourly.getReport(`phrep-${typo.id}`))?.deletedAt).toEqual(day5('12:19'))
+  })
+
+  it('follows an edit WhatsApp sent sealed, as QC fixed the 6:44 PM report at 6:51 PM', async () => {
+    const ctx = await setup()
+    await say(ctx, korean(26452, 36), day5('17:45'))
+    // 43,575 pouches was a typo for 31,347
+    const typo = await say(ctx, korean(43575, 43), day5('18:44'))
+    await settle(ctx)
+    const editedAt = new Date('2026-12-05T13:21:33.477Z')
+    const { original, upsert } = sealedEdit({
+      targetId: typo.id,
+      remoteJid: PRODUCTION,
+      lid: typo.participantJid!,
+      phone: typo.participantAltJid!,
+      text: korean(31347, 43),
+      at: editedAt,
+    })
+    const evolution = ctx.evolution as unknown as { findMessage: (id: string) => Promise<unknown> }
+    evolution.findMessage = async (id) => (id === typo.id ? original : null)
+    const answer = await acceptWebhook({ ...ctx.deps, webhookSecret: 'secret' }, JSON.stringify(upsert), 'secret')
+    expect(answer.status).toBe(200)
+    expect(await ctx.hourly.getReport(`phrep-${typo.id}`)).toMatchObject({ totalKg: 2396.82, deltaKg: 377.7, editedAt })
+
+    await say(ctx, korean(35515, 41), day5('19:59'))
+    await settle(ctx)
+    const text = lastPost(ctx)
+    expect(text).toContain('\n6:44 |    294|   84|   378\n')
+    expect(text).toContain('\n7:59 |    250|  -24|   226\n')
+    expect(text).not.toContain('lower')
   })
 })
