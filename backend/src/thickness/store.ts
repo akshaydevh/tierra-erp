@@ -45,7 +45,8 @@ export type ThicknessReading = {
   fileKey: string | null
 }
 
-export type CheckStatus = 'reported' | 'too_few' | 'not_thickness' | 'unread'
+/** no_caption: thickness photos without RM or FG in the caption, not read; the report groups were told. */
+export type CheckStatus = 'reported' | 'too_few' | 'not_thickness' | 'unread' | 'no_caption'
 
 export type ThicknessCheck = {
   id: string
@@ -57,7 +58,7 @@ export type ThicknessCheck = {
   endedAt: Date
   status: CheckStatus
   stage: Stage | null
-  /** jev: TypeSafe Jev looked at the photos; caption: QC's caption decided (Jev unsure, failed or not configured). */
+  /** caption: QC's caption decided (always since 2026-12-05); jev: older checks where TypeSafe Jev's view of the photos won. */
   stageSource: 'jev' | 'caption' | null
   caption: string | null
   jevChoice: string | null

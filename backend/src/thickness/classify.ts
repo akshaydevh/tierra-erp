@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto'
 
 // TypeSafe Jev looks at a burst of photos from the Qc Dept group (two of them, with the caption) and says whether they
-// are caliper readings of raw slices (RM), of fried chips (FG), or something else. Agreed with JP 2026-12-01 so a
-// missing or wrong "RM thickness" caption does not decide alone.
+// are caliper readings of raw slices (RM), of fried chips (FG), or something else. Since 2026-12-05 it is asked only
+// when the caption names no stage, to tell thickness photos missing their caption from other photos: the caption
+// alone decides RM or FG (JP: Jev had called an RM album FG).
 //
 // TypeSafe calls image input a preview: every request must opt in with a header, and the format may change. The
 // installed @typesafe-ai/sdk (0.6) has no image support, so this one call goes over HTTP. On any failure the caller
-// falls back to the caption.
+// treats the burst as other photos.
 
 export type BurstKind = 'rm_reading' | 'fg_reading' | 'other'
 
@@ -17,7 +18,7 @@ export type BurstClassifier = (input: { photos: Buffer[]; caption: string | null
 const TYPESAFE_URL = 'https://api.typesafe.ai/v1/systemone'
 const TIMEOUT_MS = 20_000
 
-/** Below this probability for its pick, Jev's answer is not trusted and the caption decides. */
+/** Below this probability for its pick, Jev's answer is not trusted (the burst is taken as other photos). */
 export const JEV_FLOOR = 0.7
 
 const CRITERIA: Record<BurstKind, string> = {

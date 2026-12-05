@@ -16,7 +16,6 @@ function input(stageTarget: ReportInput['stageTarget']): ReportInput {
     readings: VALUES.map((valueMm, index) => ({ photo: index + 1, valueMm })),
     leftOut: [{ photo: 15, note: 'not clear' }],
     stats: checkStats(VALUES, stageTarget),
-    captionNote: null,
   }
 }
 

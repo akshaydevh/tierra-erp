@@ -82,9 +82,14 @@ export function parseTarget(text: string | null | undefined): ThicknessTarget | 
 
 /** A short caption that names a thickness album: "RM Thickness", "FG thickness", "Rm thicknesses". */
 export function captionStage(text: string | null | undefined): Stage | null {
+  if (!text || text.length > 80 || !/thick/i.test(text)) return null
+  return stageWord(text)
+}
+
+/** The stage a short caption names, thickness or not ("RM", "fg 1.3"): only for photos already known to be readings. */
+export function stageWord(text: string | null | undefined): Stage | null {
   if (!text || text.length > 80) return null
   const plain = text.replace(/[*_]/g, '').trim()
-  if (!/thick/i.test(plain)) return null
   if (/\b(rm|raw)\b/i.test(plain)) return 'rm'
   if (/\b(fg|fried|final)\b/i.test(plain)) return 'fg'
   return null

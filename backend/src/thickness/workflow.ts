@@ -9,17 +9,19 @@ import { deliveryAddress, isGroupJid, withoutMedia, type IncomingMessage } from 
 import { JEV_FLOOR, type BurstClassifier, type BurstVerdict } from './classify'
 import { fitsTypesafe, preparePhoto, type PreparedPhoto } from './images'
 import type { CaliperReader } from './reader'
-import { alertText, reportText, type ReportInput } from './report'
+import { alertText, noCaptionText, reportText, type ReportInput } from './report'
 import { checkStats, needsAlert, MIN_READINGS } from './stats'
 import type { ThicknessCheck, ThicknessPost, ThicknessReading, ThicknessStore } from './store'
-import { captionStage, isThicknessCaption, parseTarget, type Stage } from './target'
+import { captionStage, isThicknessCaption, parseTarget, stageWord } from './target'
 
 // Slice-thickness SD (agreed with JP 2026-12-01; Settings → WhatsApp groups):
 // - In a group with the thickness_watch process (Qc Dept by default), QC's "Thickness for …" post is saved as the
 //   day's target, and every photo (or thickness caption sent as text) is noted.
 // - Each post queues a burst job QUIET_MS later. The job of the sender's last post takes their recent posts as one
-//   burst: TypeSafe Jev looks at two photos and the caption (RM caliper reading, FG caliper reading, or other); when
-//   Jev is unsure or unavailable the caption decides. A thickness burst is read photo by photo by the vision model.
+//   burst. QC's caption decides RM or FG; the photos never overrule it (JP 2026-12-05: Jev called an RM album FG).
+//   Without RM or FG in the caption the burst is not read: when the caption is about thickness, or TypeSafe Jev sees
+//   caliper readings in two of the photos, the report groups are told the caption is missing; other photos are left
+//   alone. A thickness burst is read photo by photo by the vision model.
 // - The readings, average, SD and expected off-band share go to every group with the thickness_report process. When
 //   more than 5% of slices are expected off-band, the admin gets a DM.
 
@@ -124,6 +126,22 @@ async function reportGroups(deps: AgentDeps): Promise<string[]> {
   return (await deps.store.listWaGroups()).filter((group) => hasProcess(group, 'thickness_report')).map((group) => group.jid)
 }
 
+/** Queues the check's report text (the report, or the missing-caption note) for every report group. */
+async function queueReports(deps: AgentDeps, checkId: string): Promise<void> {
+  const groups = await reportGroups(deps)
+  if (!groups.length) console.log(`thickness check ${checkId}: no WhatsApp group has the thickness report process`)
+  const now = deps.now()
+  for (const jid of groups) {
+    await deps.enqueue({
+      kind: JOB_THICKNESS_SEND,
+      payload: { checkId, jid },
+      runAfter: now,
+      idempotencyKey: `thickness-send:${checkId}:${jid}`,
+      maxAttempts: 3,
+    })
+  }
+}
+
 /** Two photos for Jev: the first and the middle one that TypeSafe accepts. */
 function forJev(photos: Array<PreparedPhoto | null>): Buffer[] {
   const usable = photos.filter((photo): photo is PreparedPhoto => Boolean(photo && fitsTypesafe(photo)))
@@ -131,12 +149,11 @@ function forJev(photos: Array<PreparedPhoto | null>): Buffer[] {
   return [usable[0], usable[Math.floor(usable.length / 2)]].map((photo) => photo.jpeg)
 }
 
-function jevStage(verdict: BurstVerdict | null): Stage | null {
-  if (!verdict || verdict.probability < JEV_FLOOR || verdict.choice === 'other') return null
-  return verdict.choice === 'rm_reading' ? 'rm' : 'fg'
+/** Jev sure enough that the photos are caliper readings (of either stage: the caption decides which). */
+function jevSeesReadings(verdict: BurstVerdict | null): boolean {
+  return Boolean(verdict && verdict.probability >= JEV_FLOOR && verdict.choice !== 'other')
 }
 
-const STAGE_LOOKS: Record<Stage, string> = { rm: 'raw slices (RM)', fg: 'fried chips (FG)' }
 
 /** The calendar day before a YYYY-MM-DD date. */
 function dayBefore(isoDate: string): string {
@@ -209,26 +226,38 @@ export async function processBurst(deps: AgentDeps, payload: BurstPayload): Prom
   // nothing came down (the gateway is away): let the job retry
   if (prepared.every((photo) => photo === null)) throw new Error(`Could not download any photo of thickness burst ${checkId}`)
 
-  const fromCaption = captionStage(caption)
-  let verdict: BurstVerdict | null = null
-  const jevPhotos = forJev(prepared)
-  if (thickness.classify && jevPhotos.length) {
-    try {
-      verdict = await thickness.classify({ photos: jevPhotos, caption })
-    } catch (error) {
-      console.error('TypeSafe could not check a photo burst; the caption decides', error)
-    }
-  }
-  const fromJev = jevStage(verdict)
-  const stage = fromJev ?? fromCaption
-  check.jevChoice = verdict?.choice ?? null
-  check.jevProbability = verdict ? Math.round(verdict.probability * 1000) / 1000 : null
+  let stage = captionStage(caption)
+  let readingsSeen = false
   if (!stage) {
+    // no "RM thickness" or "FG thickness": never guess the stage from the photos, but say so when they are readings
+    let verdict: BurstVerdict | null = null
+    const jevPhotos = forJev(prepared)
+    if (!isThicknessCaption(caption) && thickness.classify && jevPhotos.length) {
+      try {
+        verdict = await thickness.classify({ photos: jevPhotos, caption })
+      } catch (error) {
+        console.error('TypeSafe could not check a photo burst without an RM or FG caption', error)
+      }
+    }
+    check.jevChoice = verdict?.choice ?? null
+    check.jevProbability = verdict ? Math.round(verdict.probability * 1000) / 1000 : null
+    readingsSeen = jevSeesReadings(verdict)
+    // readings captioned just "RM" or "FG": still the caption's stage
+    stage = readingsSeen ? stageWord(caption) : null
+  }
+  if (!stage) {
+    if (isThicknessCaption(caption) || readingsSeen) {
+      check.status = 'no_caption'
+      check.reportText = noCaptionText({ at: startedAt, senderName: check.senderName, photos: photos.length, caption })
+      await thickness.store.saveCheck(check)
+      await queueReports(deps, checkId)
+      return
+    }
     await thickness.store.saveCheck(check)
     return
   }
   check.stage = stage
-  check.stageSource = fromJev ? 'jev' : 'caption'
+  check.stageSource = 'caption'
   if (!thickness.readCaliper) {
     check.status = 'unread'
     await thickness.store.saveCheck(check)
@@ -288,10 +317,6 @@ export async function processBurst(deps: AgentDeps, payload: BurstPayload): Prom
     readings: readings.filter((reading) => reading.status === 'read').map((reading) => ({ photo: reading.seq, valueMm: reading.valueMm as number })),
     leftOut: readings.filter((reading) => reading.status !== 'read').map((reading) => ({ photo: reading.seq, note: reading.note ?? 'not read' })),
     stats,
-    captionNote:
-      fromJev && fromCaption && fromJev !== fromCaption
-        ? `Caption said ${fromCaption.toUpperCase()}; the photos look like ${STAGE_LOOKS[fromJev]}, so this is counted as ${fromJev.toUpperCase()}.`
-        : null,
   }
   check.status = stats ? 'reported' : 'too_few'
   check.targetId = target?.id ?? null
@@ -304,18 +329,8 @@ export async function processBurst(deps: AgentDeps, payload: BurstPayload): Prom
   check.alertText = needsAlert(stats) && target?.istDate === istDate ? alertText({ ...input, groupName: group.subject }) : null
   await thickness.store.saveCheck(check)
 
-  const groups = await reportGroups(deps)
-  if (!groups.length) console.log(`thickness check ${checkId}: no WhatsApp group has the thickness report process`)
+  await queueReports(deps, checkId)
   const now = deps.now()
-  for (const jid of groups) {
-    await deps.enqueue({
-      kind: JOB_THICKNESS_SEND,
-      payload: { checkId, jid },
-      runAfter: now,
-      idempotencyKey: `thickness-send:${checkId}:${jid}`,
-      maxAttempts: 3,
-    })
-  }
   if (check.alertText) {
     await deps.enqueue({
       kind: JOB_THICKNESS_ALERT,

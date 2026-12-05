@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { captionStage, isThicknessCaption, parseTarget } from './target'
+import { captionStage, isThicknessCaption, parseTarget, stageWord } from './target'
 
 // Target posts as QC writes them in the Qc Dept group (Sep 2025 – Nov 2026).
 
@@ -53,6 +53,11 @@ describe('the album caption', () => {
     expect(captionStage('RM thickness (Reliance)')).toBe('rm')
     expect(captionStage('thickness shows variation intermediatly')).toBeNull()
     expect(captionStage('P2 Airfill 58')).toBeNull()
+    // without "thickness" only the stage word, for photos Jev has seen are readings
+    expect(captionStage('RM')).toBeNull()
+    expect(stageWord('RM')).toBe('rm')
+    expect(stageWord('*fg* 1.3')).toBe('fg')
+    expect(stageWord('P2 Airfill 58')).toBeNull()
   })
 
   it('is told apart from a target post', () => {

@@ -112,7 +112,7 @@ describe('slice-thickness SD from the QC group', () => {
     expect(ctx.read).toHaveBeenCalledTimes(1)
     expect(ctx.read.mock.calls[0][0]).toHaveLength(10)
     const [check] = [...ctx.thickness.checks.values()]
-    expect(check).toMatchObject({ status: 'reported', stage: 'rm', stageSource: 'jev', photos: 10, skipped: 0 })
+    expect(check).toMatchObject({ status: 'reported', stage: 'rm', stageSource: 'caption', photos: 10, skipped: 0 })
     expect(check.stats).toMatchObject({ n: 10, mean: 1.72, sd: 0.05, expectedOffPct: 5.4 })
 
     const report = [
@@ -169,39 +169,77 @@ describe('slice-thickness SD from the QC group', () => {
     expect(older.sent[0].text).not.toContain('📏 Band')
   })
 
-  it('lets the caption decide when Jev is unsure or fails', async () => {
+  it('takes the stage from the caption, whatever the photos look like (prabhath\'s RM album, 5 Dec 2026)', async () => {
+    // Jev would have called these fried chips; it is not even asked when the caption names the stage
+    const classify = vi.fn<BurstClassifier>(async () => ({ choice: 'fg_reading', probability: 0.95 }))
+    const ctx = await setup({ classify })
+    await noteThicknessPost(ctx.deps, post(TARGET_POST, { kind: 'text' }))
+    await album(ctx, 10, 'RM thickness')
+    await settle(ctx)
+    expect(classify).not.toHaveBeenCalled()
+    expect([...ctx.thickness.checks.values()][0]).toMatchObject({ status: 'reported', stage: 'rm', stageSource: 'caption', jevChoice: null })
+    const report = ctx.sent.find((row) => row.number === REPORT)?.text ?? ''
+    expect(report).toContain("*RM Thickness* · Let's try")
+    expect(report).toContain('🎯 Target: 1.50–1.80 mm')
+    expect(report).not.toContain('ℹ️')
+
+    const fg = await setup({ classify: async () => ({ choice: 'rm_reading', probability: 0.95 }) })
+    await album(fg, 10, 'FG thickness')
+    await settle(fg)
+    expect([...fg.thickness.checks.values()][0]).toMatchObject({ stage: 'fg', stageSource: 'caption' })
+  })
+
+  it('tells the report group when thickness photos come without RM or FG in the caption, and reads nothing', async () => {
+    const ctx = await setup({ classify: async () => ({ choice: 'fg_reading', probability: 0.92 }) })
+    await album(ctx, 10, null)
+    await settle(ctx)
+    expect(ctx.read).not.toHaveBeenCalled()
+    expect([...ctx.thickness.checks.values()][0]).toMatchObject({ status: 'no_caption', stage: null, stats: null, jevChoice: 'fg_reading', caption: null })
+    expect(ctx.sent).toHaveLength(1)
+    expect(ctx.sent[0].number).toBe(REPORT)
+    expect(ctx.sent[0].text).toBe(
+      ensureTierraPrefix(
+        [
+          '*Thickness* · caption missing',
+          '11:01 AM · Anjali Suresh',
+          '⚠️ 10 photos of thickness readings, but there was no caption, so they were not read.',
+          'Please send them again with the caption *RM thickness* or *FG thickness*.',
+        ].join('\n'),
+      ),
+    )
+
+    // a thickness caption without the stage says so on its own, Jev or not
+    const vague = await setup({ classify: null })
+    await album(vague, 4, 'Thickness')
+    await settle(vague)
+    expect([...vague.thickness.checks.values()][0]).toMatchObject({ status: 'no_caption' })
+    expect(vague.sent[0].text).toContain('⚠️ 4 photos of thickness readings, but the caption "Thickness" does not say RM or FG, so they were not read.')
+  })
+
+  it('reads readings captioned just "RM" or "FG" as that stage, once Jev sees caliper readings', async () => {
+    const ctx = await setup({ classify: async () => ({ choice: 'fg_reading', probability: 0.9 }) })
+    await album(ctx, 10, 'RM')
+    await settle(ctx)
+    expect([...ctx.thickness.checks.values()][0]).toMatchObject({ status: 'reported', stage: 'rm', stageSource: 'caption', jevChoice: 'fg_reading' })
+    expect(ctx.sent[0].text).toContain('*RM Thickness*')
+  })
+
+  it('stays quiet about uncaptioned photos Jev is unsure of, or cannot check', async () => {
     const unsure = await setup({ classify: async () => ({ choice: 'rm_reading', probability: 0.5 }) })
-    await album(unsure, 10, 'RM Thickness')
+    await album(unsure, 10, null)
     await settle(unsure)
-    expect([...unsure.thickness.checks.values()][0]).toMatchObject({ status: 'reported', stage: 'rm', stageSource: 'caption', jevProbability: 0.5 })
+    expect([...unsure.thickness.checks.values()][0]).toMatchObject({ status: 'not_thickness', jevProbability: 0.5 })
+    expect(unsure.sent).toEqual([])
 
     const failing = await setup({
       classify: async () => {
         throw new Error('TypeSafe down')
       },
     })
-    await album(failing, 10, 'FG thickness')
+    await album(failing, 10, null)
     await settle(failing)
-    expect([...failing.thickness.checks.values()][0]).toMatchObject({ stage: 'fg', stageSource: 'caption', jevChoice: null })
-  })
-
-  it('counts a mislabelled album as what the photos show, and says so', async () => {
-    const ctx = await setup()
-    await noteThicknessPost(ctx.deps, post(TARGET_POST, { kind: 'text' }))
-    await album(ctx, 10, 'FG thickness')
-    await settle(ctx)
-    const report = ctx.sent.find((row) => row.number === REPORT)?.text ?? ''
-    expect(report).toContain('*RM Thickness*')
-    expect(report).toContain('ℹ️ Caption said FG; the photos look like raw slices (RM), so this is counted as RM.')
-  })
-
-  it('reads an album posted without a caption when Jev recognises it', async () => {
-    const ctx = await setup({ classify: async () => ({ choice: 'fg_reading', probability: 0.92 }) })
-    await album(ctx, 10, null)
-    await settle(ctx)
-    expect([...ctx.thickness.checks.values()][0]).toMatchObject({ status: 'reported', stage: 'fg', stageSource: 'jev', caption: null })
-    expect(ctx.sent[0].text).toContain('*FG Thickness*\n')
-    expect(ctx.sent[0].text).toContain('🎯 Target: none posted yet')
+    expect([...failing.thickness.checks.values()][0]).toMatchObject({ status: 'not_thickness', jevChoice: null })
+    expect(failing.sent).toEqual([])
   })
 
   it('leaves other photos alone: no reading, no post', async () => {

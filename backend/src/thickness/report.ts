@@ -21,8 +21,6 @@ export type ReportInput = {
   /** Photos left out of the numbers, and why. */
   leftOut: Array<{ photo: number; note: string }>
   stats: CheckStats | null
-  /** Set when the caption named the other stage than the photos show. */
-  captionNote: string | null
 }
 
 const STAGE_NAME: Record<Stage, string> = { rm: 'RM Thickness', fg: 'FG Thickness' }
@@ -114,7 +112,6 @@ export function reportText(input: ReportInput): string {
     [`*${STAGE_NAME[input.stage]}*`, input.target?.brands].filter(Boolean).join(' · '),
     [istTime(input.at), input.senderName].filter(Boolean).join(' · '),
   ]
-  if (input.captionNote) lines.push(`ℹ️ ${input.captionNote}`)
   lines.push(targetText(input))
   if (!input.stats) {
     const count = input.readings.length
@@ -135,6 +132,18 @@ export function reportText(input: ReportInput): string {
   const skipped = skippedText(input.leftOut)
   if (skipped) lines.push(skipped)
   return lines.join('\n')
+}
+
+/** For the report groups: caliper photos came without RM or FG in the caption, so they were not read. */
+export function noCaptionText(input: { at: Date; senderName: string | null; photos: number; caption: string | null }): string {
+  const photos = `${input.photos} photo${input.photos === 1 ? '' : 's'}`
+  const said = input.caption ? `the caption "${input.caption}" does not say RM or FG` : 'there was no caption'
+  return [
+    '*Thickness* · caption missing',
+    [istTime(input.at), input.senderName].filter(Boolean).join(' · '),
+    `⚠️ ${photos} of thickness readings, but ${said}, so they were not read.`,
+    'Please send them again with the caption *RM thickness* or *FG thickness*.',
+  ].join('\n')
 }
 
 /** The admin's alert: more than ALERT_OFF_PCT % of slices expected outside the band. */
