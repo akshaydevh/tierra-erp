@@ -72,9 +72,14 @@ const SIZE = /(\d+(?:\.\d+)?)\s*(?:g|gm|gms|gram|grams)\b/i
 /**
  * "Bulk bag -10 bags =100kg", "Bulk bags - 3 bags ( approx 12 kg )", "Base Bulk bags = 38 = 456 kg", and with the reason
  * before the count: "Bulk Bag (rippened chips for sorting) - 3 nos. = 45 Kg", "Bulk Bags for sorting - 2 nos. = 24 Kg".
- * Group 1 is that reason (often empty), group 2 the count.
+ * Group 1 is that reason (often empty), group 2 the count. A number stuck to a letter is a packing machine, not a count:
+ * "This amount of bulk bags is due to only P2 machine…" (2026-12-05) is a sentence about bulk bags, not 2 of them, and
+ * "Bulk bag (P2 rejects) - 3 nos." is 3 bags.
  */
-const BULK = /bulk\s*bags?\b([^\d=\n]{0,40}?)[-–:=]?\s*([\d,]+)/i
+const BULK = /bulk\s*bags?\b((?:[^\d=\n]|\bP\d\b){0,40}?)[-–:=]?\s*(?<![a-z])([\d,]+)/i
+/** A packing machine: "P2", "p 3". */
+const MACHINE = /\bP\s?\d\b/gi
+const BULK_WORDS = /\bbulk\s*bags?\b/i
 const BULK_KG = /=\s*([\d,]+(?:\.\d+)?)\s*kg\b/i
 /** "Approx. 10kg", "apprx 12 kg", "aprox": the weight QC guesses per bulk bag. */
 const ROUGH = /\b(?:approx\w*|apprx|aprx|aprox|apporx|appx)\b\.?/i
@@ -87,9 +92,11 @@ function bulkNoteOf(line: string, match: RegExpMatchArray): string | null {
   const start = match.index ?? 0
   const words = `${line.slice(0, start)} ${match[1] ?? ''} ${line.slice(start + match[0].length)}`
     .replace(/[([][^)\]]*\b(?:approx\w*|apprx|aprx|aprox|apporx|appx)\b[^)\]]*[)\]]/gi, ' ')
-    .replace(/[\d.,]+\s*(?:kgs?|g)?\b/gi, ' ')
+    // counts and weights go, a machine ("P2") stays
+    .replace(/(?<!\bp\s?)[\d.,]+\s*(?:kgs?|g)?\b/gi, ' ')
     .replace(/\b(?:approx\w*|apprx|aprx|aprox|apporx|appx|each|bags?|bugs?|bulk|nos?|nil|kgs?|x)\b/gi, ' ')
-    .replace(/[^a-z&'’ ]+/gi, ' ')
+    .replace(/[^a-z0-9&'’ ]+/gi, ' ')
+    .replace(/(?<!\bp\s?)\d+/gi, ' ')
     .replace(/\s+/g, ' ')
     .trim()
   return /[a-z]{3,}/i.test(words) ? words.slice(0, 80) : null
@@ -181,8 +188,11 @@ export function readHourlyReport(raw: string | null | undefined): HourlyReport |
       if (!notes.includes(remark)) notes.push(remark)
       continue
     }
-    // a sentence after the total ("Machine count may vary due to power failure"); a brand name there is short
-    if (afterTotal && !HEADER.test(line) && !/\d/.test(line) && line.split(/\s+/).length >= 5) {
+    // a sentence after the total ("Machine count may vary due to power failure"; a brand name there is short), or one
+    // about bulk bags anywhere ("This amount of bulk bags is due to only P2 machine…"); it may name a machine
+    const noFigures = !/\d/.test(line.replace(MACHINE, '')) && !HEADER.test(line)
+    const words = (line.match(/[a-z]{2,}/gi) ?? []).length
+    if (noFigures && ((afterTotal && line.split(/\s+/).length >= 5) || (BULK_WORDS.test(line) && words >= 5))) {
       if (!notes.includes(line)) notes.push(line.slice(0, 160))
       continue
     }

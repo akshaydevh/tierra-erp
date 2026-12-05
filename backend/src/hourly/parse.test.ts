@@ -191,6 +191,21 @@ Total production = 1,606.795kg`)
     ])
   })
 
+  it('reads a packing machine on a bulk-bag line as a machine, not a count (2026-12-05)', () => {
+    const sentence = 'This amount of bulk bags is due to only P2 machine being now in working condition, P1 is stop'
+    for (const lines of [
+      ['Bulk bags - 28 nos = 336 kg', sentence, '*Total production = 1,220.46 kg*'],
+      ['Bulk bags - 28 nos = 336 kg', '*Total production = 1,220.46 kg*', sentence],
+    ]) {
+      const report = readHourlyReport(['*Production report from 10:15 am to till now*', '*Too yumm Korean*', '60g - 14,741 pouches = 884.46 kg', ...lines].join('\n'))
+      // was 30 bags, "2 bags, This amount of is due to only P machine being now in working condition P is stop"
+      expect(report).toMatchObject({ bulkBags: 28, bulkKg: 336, bulkReasons: [], notes: [sentence], totalKg: 1220.46 })
+      expect(report?.lines).toEqual([{ brand: 'Too yumm Korean', grams: 60, variant: null, pouches: 14741, kg: 884.46 }])
+    }
+    const rejects = readHourlyReport('Production report from 9:00 am to till now\n#Bulk Bag (P2 rejects) - 3 nos. = 36 Kg\nTotal production = 36 kg')
+    expect(rejects).toMatchObject({ bulkBags: 3, bulkKg: 36, bulkReasons: [{ reason: 'P2 rejects', bags: 3 }] })
+  })
+
   it("keeps QC's notes: a line in brackets, an NB line, a sentence after the total; not approx weights or brand names", () => {
     const report = readHourlyReport(
       [
