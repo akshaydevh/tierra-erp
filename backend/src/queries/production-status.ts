@@ -192,7 +192,7 @@ export async function lineNow(sql: SapSql, now: Date): Promise<LineNow> {
     sql`select status, stopped_at, closed_at, cause from production_stops where kind = 'production_stop' order by stopped_at desc limit 1`,
     sql`select max(restarted_at) as restarted_at from production_stops where kind = 'production_stop'`,
     sql`select status, started_at, closed_at from production_hourly_runs order by started_at desc limit 1`,
-    sql`select posted_at from production_hourly_reports order by posted_at desc limit 1`,
+    sql`select posted_at from production_hourly_reports where deleted_at is null order by posted_at desc limit 1`,
   ])
   const lastReportAt = timestamp(report?.posted_at)
   const recent = (at: unknown) => at != null && now.getTime() - new Date(at as Date).getTime() < STALE_MS
@@ -224,7 +224,7 @@ export async function productionStatusDay(sql: SapSql, asked: string | null | un
   const { from, to } = productionDayWindow(date)
   // times go as ISO text cast to timestamptz (drizzle swaps the client's timestamp serializers, see stops/store.ts)
   const [[range], stopRows, reportRows, current] = await Promise.all([
-    sql`select least((select min(stopped_at) from production_stops), (select min(posted_at) from production_hourly_reports)) as first_at`,
+    sql`select least((select min(stopped_at) from production_stops), (select min(posted_at) from production_hourly_reports where deleted_at is null)) as first_at`,
     sql`
       select * from production_stops
       where stopped_at >= ${from.toISOString()}::timestamptz and stopped_at < ${to.toISOString()}::timestamptz
@@ -232,7 +232,7 @@ export async function productionStatusDay(sql: SapSql, asked: string | null | un
     sql`
       select id, posted_at, sender_name, from_text, closing, total_kg, delta_kg, minutes, bulk_bags, lines
       from production_hourly_reports
-      where posted_at >= ${from.toISOString()}::timestamptz and posted_at < ${to.toISOString()}::timestamptz
+      where posted_at >= ${from.toISOString()}::timestamptz and posted_at < ${to.toISOString()}::timestamptz and deleted_at is null
       order by posted_at`,
     date === today ? lineNow(sql, now) : Promise.resolve(null),
   ])

@@ -162,7 +162,8 @@ export class HttpEvolution implements EvolutionClient {
       url: `${base}/webhooks/evolution`,
       byEvents: false,
       base64: false,
-      events: ['QRCODE_UPDATED', 'CONNECTION_UPDATE', 'MESSAGES_UPSERT'],
+      // MESSAGES_EDITED carries edits and deletes ("delete for everyone"), MESSAGES_DELETE some deletes (Evolution 2.3.7)
+      events: ['QRCODE_UPDATED', 'CONNECTION_UPDATE', 'MESSAGES_UPSERT', 'MESSAGES_EDITED', 'MESSAGES_DELETE'],
       headers: { 'x-webhook-secret': this.env.webhookSecret },
     }
   }

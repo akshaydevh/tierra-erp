@@ -28,6 +28,8 @@ export function reportRow(id: string, minute: number, overrides: Partial<HourlyR
     previousId: null,
     deltaKg: 397.5,
     minutes: 93,
+    deletedAt: null,
+    editedAt: null,
     ...overrides,
   }
 }
@@ -101,6 +103,23 @@ export async function productionHourlyStoreContract(store: ProductionHourlyStore
   expect((await store.reportBefore(PRODUCTION, at(150)))?.id).toBe('r-1')
   expect(await store.reportBefore(PRODUCTION, at(90))).toBeNull()
   expect((await store.reportBefore(OTHER, at(200)))?.id).toBe('r-x')
+
+  // QC edits or deletes a post: found by its message, saved, and a deleted report is out of the run
+  expect((await store.reportByMessage('m-r-2'))?.id).toBe('r-2')
+  expect(await store.reportByMessage('nope')).toBeNull()
+  expect((await store.reportAfter('r-1'))?.id).toBe('r-2')
+  expect(await store.reportAfter('r-2')).toBeNull()
+  expect(await store.changedSince(PRODUCTION, at(0))).toEqual([])
+  const edited: HourlyReportRow = { ...(await store.getReport('r-1'))!, totalKg: 400, deltaKg: 400, notes: ['corrected'], editedAt: at(100) }
+  await store.saveReport(edited)
+  expect(await store.getReport('r-1')).toEqual(edited)
+  await store.saveReport({ ...(await store.getReport('r-2'))!, deletedAt: at(160) })
+  expect((await store.reportByMessage('m-r-2'))?.deletedAt).toEqual(at(160))
+  expect(await store.reportAfter('r-1')).toBeNull()
+  expect((await store.reportBefore(PRODUCTION, at(200)))?.id).toBe('r-1')
+  expect((await store.changedSince(PRODUCTION, at(0))).map((row) => row.id)).toEqual(['r-1', 'r-2'])
+  expect((await store.changedSince(PRODUCTION, at(100))).map((row) => row.id)).toEqual(['r-2'])
+  expect(await store.changedSince(OTHER, at(0))).toEqual([])
 
   // runs
   expect(await store.latestRun(PRODUCTION)).toBeNull()

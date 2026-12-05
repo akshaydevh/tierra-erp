@@ -8,9 +8,9 @@ import { clockTime, duration, tagsFor } from '../stops/workflow'
 import { messageTime } from '../thickness/workflow'
 import { isBotEcho } from '../whatsapp/brand'
 import { lidKey } from '../whatsapp/identity'
-import { deliveryAddress, isGroupJid, type IncomingMessage } from '../whatsapp/parse'
+import { deliveryAddress, isGroupJid, type IncomingMessage, type MessageChange } from '../whatsapp/parse'
 import { phoneDigits } from '../whatsapp/qr'
-import { hourlyText } from './message'
+import { hourlyText, type ReportChange } from './message'
 import { allCompleted, completesLine, isProductionStart, lineKey, readCompletion, readHourlyReport, type Completion, type HourlyReport } from './parse'
 import type { HourlyReportRow, HourlyRun, ProductionHourlyStore } from './store'
 
@@ -24,6 +24,8 @@ import type { HourlyReportRow, HourlyRun, ProductionHourlyStore } from './store'
 // - While a run is open the clock runs from its latest report (or the start): 65 min with no report, Tierra AI asks
 //   in the production group, tagging who posted the last report; it asks again every 65 min, 3 times at most. At
 //   75 min it tags the admin and the manager there (a DM for anyone not in the group), once per missing report.
+// - QC deletes a report (a typo, posted again) or edits it: a deleted report leaves its run, and the next report is
+//   linked to the one before it; an edited one is read again. The next post says so; the clock is not moved.
 
 export const HOURLY_PURPOSE = 'production_hourly'
 export const JOB_HOURLY_REPORT = 'production_hourly.report'
@@ -193,8 +195,10 @@ async function noteReport(
     notes: report.notes,
     lines: report.lines,
     previousId: paired ? (previous as HourlyReportRow).id : null,
-    deltaKg: Math.round((paired ? report.totalKg - (previous as HourlyReportRow).totalKg : report.totalKg) * 1000) / 1000,
-    minutes: minutes === null ? null : Math.round(minutes * 10) / 10,
+    deltaKg: kg(paired ? report.totalKg - (previous as HourlyReportRow).totalKg : report.totalKg),
+    minutes: minutes === null ? null : tenths(minutes),
+    deletedAt: null,
+    editedAt: null,
   }
   if (!(await store.createReport(row))) return
   await deps.enqueue({
@@ -205,6 +209,72 @@ async function noteReport(
     maxAttempts: 3,
   })
   await moveRun(deps, store, row, startedAt, paired ? (previous as HourlyReportRow) : null)
+}
+
+const kg = (value: number) => Math.round(value * 1000) / 1000
+const tenths = (value: number) => Math.round(value * 10) / 10
+
+/**
+ * QC deleted or edited a post on WhatsApp. A report deleted (5 Dec 2026: a typo at 12:16, deleted and posted again at
+ * 12:38) is kept with deleted_at and leaves its run: the report after it is linked to the one before it, with its kg
+ * and minutes since then. A report edited is read again from the new text, and its kg and the next report's follow;
+ * an edit that is no longer a report counts as a delete. The run's clock stays where it is: QC is posting. Never throws.
+ */
+export async function noteHourlyChange(deps: AgentDeps, change: MessageChange): Promise<void> {
+  const store = deps.productionHourly
+  if (!store) return
+  try {
+    const row = await store.reportByMessage(change.targetId)
+    if (!row || row.deletedAt) return
+    const at = change.at ?? deps.now()
+    if (change.kind === 'edit') {
+      // an edit whose text could not be read changes nothing
+      if (!change.text?.trim()) return
+      const report = readHourlyReport(change.text)
+      if (report) return await editReport(store, row, report, at)
+    }
+    await deleteReport(store, row, at)
+  } catch (error) {
+    console.error('Could not note a deleted or edited hourly production report', error)
+  }
+}
+
+async function deleteReport(store: ProductionHourlyStore, row: HourlyReportRow, at: Date): Promise<void> {
+  const previous = row.previousId ? await store.getReport(row.previousId) : null
+  const next = await store.reportAfter(row.id)
+  await store.saveReport({ ...row, deletedAt: at })
+  if (next) {
+    // with no report before, the next one counts from the run's start: its minutes and the deleted one's
+    const minutes = previous
+      ? tenths((next.postedAt.getTime() - previous.postedAt.getTime()) / 60_000)
+      : next.minutes !== null && row.minutes !== null
+        ? tenths(next.minutes + row.minutes)
+        : null
+    await store.saveReport({ ...next, previousId: previous?.id ?? null, deltaKg: kg(next.totalKg - (previous?.totalKg ?? 0)), minutes })
+  }
+  const run = await store.latestRun(row.groupJid)
+  if (run?.lastReportId === row.id && previous) await store.saveRun({ ...run, lastReportId: previous.id })
+}
+
+async function editReport(store: ProductionHourlyStore, row: HourlyReportRow, report: HourlyReport, at: Date): Promise<void> {
+  const previous = row.previousId ? await store.getReport(row.previousId) : null
+  const edited: HourlyReportRow = {
+    ...row,
+    fromText: report.fromText,
+    closing: report.closing,
+    totalKg: report.totalKg,
+    totalFromLines: report.totalFromLines,
+    bulkBags: report.bulkBags,
+    bulkKg: report.bulkKg,
+    bulkReasons: report.bulkReasons,
+    notes: report.notes,
+    lines: report.lines,
+    deltaKg: kg(report.totalKg - (previous?.totalKg ?? 0)),
+    editedAt: at,
+  }
+  await store.saveReport(edited)
+  const next = await store.reportAfter(row.id)
+  if (next) await store.saveReport({ ...next, deltaKg: kg(next.totalKg - edited.totalKg) })
 }
 
 /** The run's completed products, less any the report shows packing again (more pouches than the report before). */
@@ -311,11 +381,26 @@ export async function runChain(store: ProductionHourlyStore, report: HourlyRepor
   return chain
 }
 
+/**
+ * The run's reports QC deleted or edited since the post before this one (made when the report before it came), for the
+ * post to say so. A report of the same run: the same "from" time, within a run's length before this one.
+ */
+async function changesToTell(store: ProductionHourlyStore, chain: HourlyReportRow[]): Promise<ReportChange[]> {
+  const report = chain.at(-1)!
+  const since = chain.at(-2)?.postedAt ?? new Date(report.postedAt.getTime() - SAME_RUN_MS)
+  const changed = await store.changedSince(report.groupJid, since)
+  return changed
+    .filter((row) => row.id !== report.id && row.fromText === report.fromText)
+    .filter((row) => row.postedAt.getTime() < report.postedAt.getTime() && report.postedAt.getTime() - row.postedAt.getTime() < SAME_RUN_MS)
+    .map((row) => ({ postedAt: row.postedAt, kind: row.deletedAt ? 'deleted' : 'edited' }))
+}
+
 async function postReport(deps: AgentDeps, reportId: string): Promise<void> {
   const store = deps.productionHourly
   const report = await store?.getReport(reportId)
   if (!store || !report) return
-  const body = ensureTierraPrefix(hourlyText(await runChain(store, report)))
+  const chain = await runChain(store, report)
+  const body = ensureTierraPrefix(hourlyText(chain, await changesToTell(store, chain)))
   for (const jid of await reportGroups(deps)) {
     const sent = await deps.evolution.sendText(deliveryAddress(jid), body)
     if (!sent.messageId) continue

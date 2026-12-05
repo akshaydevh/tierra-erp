@@ -45,10 +45,23 @@ export type AudienceOptions = {
   botMode?: BotMode
 }
 
+/** A message someone deleted for everyone, or edited (WhatsApp allows edits for about 15 minutes). */
+export type MessageChange = {
+  kind: 'delete' | 'edit'
+  /** The message deleted or edited. */
+  targetId: string
+  remoteJid: string | null
+  /** The edited message's new text. */
+  text: string | null
+  /** When it was deleted or edited, when WhatsApp says. */
+  at: Date | null
+}
+
 export type WebhookEvent =
   | { type: 'qr'; qr: string | null }
   | { type: 'connection'; state: string; phone: string | null }
   | { type: 'message'; message: IncomingMessage }
+  | { type: 'change'; change: MessageChange }
   | { type: 'ignore' }
 
 function record(value: unknown): Record<string, unknown> | null {
@@ -167,6 +180,53 @@ function readMentions(container: Record<string, unknown>): string[] {
   return [...mentions]
 }
 
+/** The text of a message's content ({ conversation } or { extendedTextMessage: { text } }, or a caption). */
+function contentText(message: Record<string, unknown>): string | null {
+  const inner = record(message.message)
+  if (inner) return contentText(inner)
+  return (
+    stringOf(message.conversation) ??
+    stringOf(record(message.extendedTextMessage)?.text) ??
+    stringOf(record(message.imageMessage)?.caption) ??
+    stringOf(record(message.documentMessage)?.caption) ??
+    null
+  )
+}
+
+function millis(value: unknown): Date | null {
+  const ms = typeof value === 'number' ? value : typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : null
+  return ms && ms > 0 ? new Date(ms) : null
+}
+
+/**
+ * WhatsApp's protocol message for a delete ("revoke", type 0) or an edit (type 14, the new content in editedMessage),
+ * as Evolution sends it: the "messages.edited" event's data (Evolution 2.3.7 sends deletes there too, and neither as
+ * "messages.upsert"; one there stays a control message). key.id is the message deleted or edited.
+ */
+function readProtocolChange(protocol: Record<string, unknown> | null): MessageChange | null {
+  if (!protocol) return null
+  const key = record(protocol.key)
+  const targetId = stringOf(key?.id)
+  if (!targetId) return null
+  const type = protocol.type
+  const edited = record(protocol.editedMessage)
+  const base = { targetId, remoteJid: stringOf(key?.remoteJid), at: millis(protocol.timestampMs) }
+  if (edited || type === 14 || type === 'MESSAGE_EDIT') {
+    return edited ? { ...base, kind: 'edit', text: contentText(edited) } : null
+  }
+  // a revoke is type 0, which a sender may leave out
+  if (type === 0 || type === 'REVOKE' || type === undefined || type === null) return { ...base, kind: 'delete', text: null }
+  return null
+}
+
+/** Evolution's "messages.delete": the deleted message's key, spread or as `key`, with status DELETED. */
+function readDelete(data: unknown): MessageChange | null {
+  const row = record(data)
+  const key = record(row?.key) ?? row
+  const targetId = stringOf(key?.id) ?? stringOf(key?.keyId)
+  return targetId ? { kind: 'delete', targetId, remoteJid: stringOf(key?.remoteJid), text: null, at: null } : null
+}
+
 function readText(container: Record<string, unknown>): string | null {
   const message = record(container.message)
   if (!message) return null
@@ -243,6 +303,15 @@ export function parseWebhook(body: unknown): WebhookEvent {
       state: stringOf(payload.state) ?? stringOf(payload.status) ?? 'close',
       phone: phoneFromPayload(data),
     }
+  }
+
+  if (event === 'messages.edited' || event === 'messages.delete') {
+    const row = record(data)
+    const change =
+      event === 'messages.delete'
+        ? readDelete(data)
+        : readProtocolChange(record(row?.protocolMessage) ?? record(record(row?.message)?.protocolMessage) ?? row)
+    return change ? { type: 'change', change } : { type: 'ignore' }
   }
 
   if (event !== 'messages.upsert') return { type: 'ignore' }

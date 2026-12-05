@@ -104,8 +104,11 @@ function table(rows: OutputRow[]): string {
 
 const bagWord = (bags: number) => `${KG.format(bags)} bag${bags === 1 ? '' : 's'}`
 
+/** A report of the run QC deleted or edited since the last post. */
+export type ReportChange = { postedAt: Date; kind: 'deleted' | 'edited' }
+
 /** The post for the latest report of `chain` (the run's reports, oldest first). */
-export function hourlyText(chain: HourlyReportRow[]): string {
+export function hourlyText(chain: HourlyReportRow[], changes: ReportChange[] = []): string {
   const report = chain.at(-1)!
   const rows = outputRows(chain)
   const latest = rows.at(-1)!
@@ -116,6 +119,10 @@ export function hourlyText(chain: HourlyReportRow[]): string {
   // one line on a phone: the hour's bulk kg are in the table
   lines.push(latest.lower ? `*${window}: total ${KG.format(-latest.totalKg)} kg lower*` : `*${window}: ${KG.format(latest.packedKg)} kg packed*`)
   lines.push('```', table(rows), '```')
+  for (const change of changes) {
+    const when = span(null, change.postedAt)
+    lines.push(change.kind === 'deleted' ? `ℹ️ QC deleted the ${when} report, so it is left out.` : `ℹ️ QC edited the ${when} report; the table has the new figures.`)
+  }
   if (latest.lower) {
     const previous = chain.at(-2)!
     lines.push(

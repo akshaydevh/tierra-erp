@@ -113,6 +113,39 @@ describe('parseWebhook reactions', () => {
   })
 })
 
+describe('parseWebhook deletes and edits', () => {
+  const GROUP = '120363000000003@g.us'
+  const event = (name: string, data: unknown) => parseWebhook({ event: name, instance: 'tierra', data })
+
+  it('reads a delete for everyone from messages.edited, as Evolution 2.3.7 sends it', () => {
+    for (const type of ['REVOKE', 0, undefined]) {
+      expect(event('messages.edited', { key: { remoteJid: GROUP, fromMe: false, id: 'R1', participant: JOSHY }, type })).toEqual({
+        type: 'change',
+        change: { kind: 'delete', targetId: 'R1', remoteJid: GROUP, text: null, at: null },
+      })
+    }
+  })
+
+  it('reads an edit with its new text and time', () => {
+    const at = Date.parse('2026-12-05T06:50:00Z')
+    expect(event('MESSAGES_EDITED', { key: { remoteJid: GROUP, id: 'R2' }, type: 14, editedMessage: { conversation: 'Total production = 643.56kg' }, timestampMs: String(at) })).toEqual({
+      type: 'change',
+      change: { kind: 'edit', targetId: 'R2', remoteJid: GROUP, text: 'Total production = 643.56kg', at: new Date(at) },
+    })
+    const extended = event('messages.edited', { key: { id: 'R3' }, type: 'MESSAGE_EDIT', editedMessage: { extendedTextMessage: { text: 'fixed' } } })
+    expect(extended).toMatchObject({ type: 'change', change: { kind: 'edit', targetId: 'R3', text: 'fixed' } })
+  })
+
+  it('reads messages.delete, and ignores other protocol messages', () => {
+    expect(event('messages.delete', { id: 'R4', remoteJid: GROUP, fromMe: false, status: 'DELETED' })).toEqual({
+      type: 'change',
+      change: { kind: 'delete', targetId: 'R4', remoteJid: GROUP, text: null, at: null },
+    })
+    expect(event('messages.edited', { type: 3, key: { id: 'R5' } })).toEqual({ type: 'ignore' })
+    expect(event('messages.edited', { type: 'REVOKE' })).toEqual({ type: 'ignore' })
+  })
+})
+
 describe('parseWebhook quotes', () => {
   const quoted = { conversation: `${TIERRA_HEADER}\n\nNew task for you: Order 2 t banana` }
 

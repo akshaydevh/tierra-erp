@@ -1,7 +1,7 @@
 import { safeEqual } from '../auth/cookie'
 import type { AgentDeps } from '../agent/handle-message'
 import { CONFIDENCE_FLOOR } from '../agent/classifiers'
-import { noteHourlyPost } from '../hourly/workflow'
+import { noteHourlyChange, noteHourlyPost } from '../hourly/workflow'
 import { incomingJob } from '../jobs/worker'
 import { requeueTaskNotices } from '../tasks/notify'
 import { noteProductionStop } from '../stops/workflow'
@@ -128,6 +128,11 @@ export async function acceptWebhook(
     } else {
       await deps.store.saveWhatsapp({ status: 'disconnected', qrBase64: null })
     }
+    return { status: 200, body: { ok: true } }
+  }
+  if (event.type === 'change') {
+    // a deleted or edited post: only hourly production reports follow one so far (hourly/workflow.ts)
+    await noteHourlyChange(deps, event.change)
     return { status: 200, body: { ok: true } }
   }
   if (event.type !== 'message') return { status: 200, body: { ok: true } }

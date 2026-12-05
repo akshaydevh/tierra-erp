@@ -204,6 +204,13 @@
       "when": 1793400000000,
       "tag": "0028_production_hourly_pause",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1793500000000,
+      "tag": "0029_production_hourly_changes",
+      "breakpoints": true
     }
   ]
 }

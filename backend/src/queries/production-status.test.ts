@@ -20,9 +20,11 @@ function fakeSql(tables: { stops?: Row[]; runs?: Row[]; reports?: Row[]; firstAt
       .sort((a, b) => (a[key] as Date).getTime() - (b[key] as Date).getTime())
   const tag = (strings: TemplateStringsArray, ...values: unknown[]) => {
     const query = strings.join('?')
+    // reports QC deleted are left out (deleted_at is null in every reports query)
+    const live = query.includes('deleted_at is null') ? reports.filter((row) => !row.deleted_at) : reports
     if (query.includes('least(')) return Promise.resolve([{ first_at: tables.firstAt ?? null }])
     if (query.includes('where stopped_at >=')) return Promise.resolve(within(stops, 'stopped_at', values))
-    if (query.includes('where posted_at >=')) return Promise.resolve(within(reports, 'posted_at', values))
+    if (query.includes('where posted_at >=')) return Promise.resolve(within(live, 'posted_at', values))
     const line = stops.filter((row) => (row.kind ?? 'production_stop') === 'production_stop')
     if (query.includes("from production_stops where kind = 'production_stop' order by")) return Promise.resolve(latest(line, 'stopped_at'))
     if (query.includes("max(restarted_at) as restarted_at from production_stops where kind = 'production_stop'")) {
@@ -30,7 +32,7 @@ function fakeSql(tables: { stops?: Row[]; runs?: Row[]; reports?: Row[]; firstAt
       return Promise.resolve([{ restarted_at: restarts.sort((a, b) => b.getTime() - a.getTime())[0] ?? null }])
     }
     if (query.includes('from production_hourly_runs')) return Promise.resolve(latest(runs, 'started_at'))
-    if (query.includes('from production_hourly_reports order by')) return Promise.resolve(latest(reports, 'posted_at'))
+    if (query.includes('from production_hourly_reports where deleted_at is null order by')) return Promise.resolve(latest(live, 'posted_at'))
     throw new Error(`unexpected query: ${query}`)
   }
   return tag as unknown as SapSql
@@ -83,7 +85,13 @@ describe("a production day's status", () => {
         stop('ps-3', { stopped_at: at('15:00'), status: 'superseded', restarted_at: null, minutes: null, cause: null, cause_clear: null, fix: null, logged_at: null }),
       ],
       runs: [{ status: 'open', started_at: at('09:45'), closed_at: null }],
-      reports: [report('r-1', at('10:45')), report('r-2', at('11:50'), { total_kg: '700.4', delta_kg: '350.2', minutes: '65' }), report('r-0', at('23:00', '2026-12-03'))],
+      reports: [
+        report('r-1', at('10:45')),
+        // QC deleted this one (a typo) and posted it again at 11:50: it does not count
+        report('r-x', at('11:20'), { total_kg: '1304.1', delta_kg: '953.9', minutes: '35', deleted_at: at('11:30') }),
+        report('r-2', at('11:50'), { total_kg: '700.4', delta_kg: '350.2', minutes: '65' }),
+        report('r-0', at('23:00', '2026-12-03')),
+      ],
     })
     const status = await productionStatusDay(sql, null, at('16:00'))
 

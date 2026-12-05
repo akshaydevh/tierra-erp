@@ -37,7 +37,7 @@ const webhook = {
   url: 'http://api.internal:3001/webhooks/evolution',
   byEvents: false,
   base64: false,
-  events: ['QRCODE_UPDATED', 'CONNECTION_UPDATE', 'MESSAGES_UPSERT'],
+  events: ['QRCODE_UPDATED', 'CONNECTION_UPDATE', 'MESSAGES_UPSERT', 'MESSAGES_EDITED', 'MESSAGES_DELETE'],
   headers: { 'x-webhook-secret': 'secret-xyz' },
 }
 

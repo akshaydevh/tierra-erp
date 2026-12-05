@@ -6,7 +6,7 @@ import { runDueJobs } from '../jobs/worker'
 import type { EvolutionClient, GroupParticipant } from '../whatsapp/evolution'
 import type { IncomingMessage } from '../whatsapp/parse'
 import { MemoryProductionHourlyStore } from './store'
-import { fromTime, noteHourlyPost } from './workflow'
+import { fromTime, noteHourlyChange, noteHourlyPost } from './workflow'
 
 const QC = '120363000000002@g.us'
 const PRODUCTION = '120363000000003@g.us'
@@ -382,5 +382,100 @@ describe('the run start time from the header', () => {
     expect(fromTime({ fromMinutes: 9 * 60 + 45 }, new Date('2026-11-19T11:18:00+05:30'))).toEqual(new Date('2026-11-19T09:45:00+05:30'))
     expect(fromTime({ fromMinutes: 22 * 60 + 40 }, new Date('2026-11-20T01:22:00+05:30'))).toEqual(new Date('2026-11-19T22:40:00+05:30'))
     expect(fromTime({ fromMinutes: null }, T0)).toBeNull()
+  })
+})
+
+describe('a report QC deleted or edited (5 Dec 2026)', () => {
+  const day5 = (time: string) => new Date(`2026-12-05T${time}:00+05:30`)
+  /** QC's report from 10:15 am: Too yumm Korean 60 g pouches and bulk bags of 12 kg. */
+  const korean = (pouches: number, bags: number) => {
+    const kg = (pouches * 60) / 1000
+    return `*Production report from 10:15  am to till now*
+
+ *Too yumm Korean*
+
+60 g -  ${pouches} pouches = ${kg.toFixed(2)} kg
+
+# Bulk bags - ${bags}  bags = ${bags * 12} kg ( approx.12kg)
+
+*Total production = ${(kg + bags * 12).toFixed(2)}kg*`
+  }
+  const gone = (id: string, at: Date) => ({ kind: 'delete' as const, targetId: id, remoteJid: PRODUCTION, text: null, at })
+  const lastPost = (ctx: Ctx) => to(ctx, OUTPUT).at(-1)!.text
+
+  it('leaves a deleted report out: the repost counts from the report before, and its post says so once', async () => {
+    const ctx = await setup()
+    const first = await say(ctx, korean(2406, 5), day5('11:25'))
+    await settle(ctx)
+    // 19,535 pouches was a typo (1,304.1 kg)
+    const typo = await say(ctx, korean(19535, 11), day5('12:16'))
+    await settle(ctx)
+    await noteHourlyChange(ctx.deps, gone(typo.id, day5('12:20')))
+    expect((await ctx.hourly.getReport(`phrep-${typo.id}`))?.deletedAt).toEqual(day5('12:20'))
+    // the run's last report is the one before; its clock stays at the deleted post (QC is posting)
+    expect(await ctx.hourly.latestRun(PRODUCTION)).toMatchObject({ lastReportId: `phrep-${first.id}`, anchorAt: day5('12:16') })
+
+    const fixed = await say(ctx, korean(8526, 11), day5('12:38'))
+    await settle(ctx)
+    expect(await ctx.hourly.getReport(`phrep-${fixed.id}`)).toMatchObject({ previousId: `phrep-${first.id}`, deltaKg: 439.2, minutes: 73 })
+    const text = lastPost(ctx)
+    expect(text).toContain('ℹ️ QC deleted the 12:16 PM report, so it is left out.')
+    expect(text).toContain('\n11:25|')
+    expect(text).toContain('\n12:38|    367|   72|   439\n')
+    expect(text).not.toContain('12:16|')
+    expect(text).not.toContain('lower')
+
+    await say(ctx, korean(11917, 16), day5('13:29'))
+    await settle(ctx)
+    expect(lastPost(ctx)).not.toContain('ℹ️')
+    // a delete heard twice, or of a message that is not a report, changes nothing
+    await noteHourlyChange(ctx.deps, gone(typo.id, day5('13:40')))
+    await noteHourlyChange(ctx.deps, gone('not-a-report', day5('13:40')))
+    expect((await ctx.hourly.getReport(`phrep-${typo.id}`))?.deletedAt).toEqual(day5('12:20'))
+  })
+
+  it('relinks the report after one deleted later, and the next post says so', async () => {
+    const ctx = await setup()
+    const first = await say(ctx, korean(2406, 5), day5('11:25'))
+    const typo = await say(ctx, korean(19535, 11), day5('12:16'))
+    const fixed = await say(ctx, korean(8526, 11), day5('12:38'))
+    await settle(ctx)
+    expect(await ctx.hourly.getReport(`phrep-${fixed.id}`)).toMatchObject({ previousId: `phrep-${typo.id}`, deltaKg: -660.54 })
+    await noteHourlyChange(ctx.deps, gone(typo.id, day5('12:40')))
+    expect(await ctx.hourly.getReport(`phrep-${fixed.id}`)).toMatchObject({ previousId: `phrep-${first.id}`, deltaKg: 439.2, minutes: 73 })
+    expect((await ctx.hourly.latestRun(PRODUCTION))?.lastReportId).toBe(`phrep-${fixed.id}`)
+
+    await say(ctx, korean(11917, 16), day5('13:29'))
+    await settle(ctx)
+    const text = lastPost(ctx)
+    expect(text).toContain('ℹ️ QC deleted the 12:16 PM report, so it is left out.')
+    expect(text.match(/^\d{1,2}:\d{2}\s*\|/gm)).toEqual(['11:25|', '12:38|', '1:29 |'])
+  })
+
+  it('reads an edited report again: its kg and the next report\'s follow, and the next post says so', async () => {
+    const ctx = await setup()
+    await say(ctx, korean(2406, 5), day5('11:25'))
+    const typo = await say(ctx, korean(19535, 11), day5('12:16'))
+    const after = await say(ctx, korean(11917, 16), day5('13:29'))
+    await settle(ctx)
+    await noteHourlyChange(ctx.deps, { kind: 'edit', targetId: typo.id, remoteJid: PRODUCTION, text: korean(8526, 11), at: day5('13:35') })
+    expect(await ctx.hourly.getReport(`phrep-${typo.id}`)).toMatchObject({ totalKg: 643.56, deltaKg: 439.2, editedAt: day5('13:35'), deletedAt: null })
+    expect((await ctx.hourly.getReport(`phrep-${typo.id}`))?.lines[0]).toMatchObject({ pouches: 8526 })
+    expect(await ctx.hourly.getReport(`phrep-${after.id}`)).toMatchObject({ deltaKg: 263.46 })
+
+    await say(ctx, korean(14741, 28), day5('14:42'))
+    await settle(ctx)
+    expect(lastPost(ctx)).toContain('ℹ️ QC edited the 12:16 PM report; the table has the new figures.')
+    expect(lastPost(ctx)).toContain('\n12:16|    367|   72|   439\n')
+  })
+
+  it('takes an edit that is no longer a report as a delete; an edit it cannot read changes nothing', async () => {
+    const ctx = await setup()
+    await say(ctx, korean(2406, 5), day5('11:25'))
+    const typo = await say(ctx, korean(19535, 11), day5('12:16'))
+    await noteHourlyChange(ctx.deps, { kind: 'edit', targetId: typo.id, remoteJid: PRODUCTION, text: null, at: day5('12:18') })
+    expect(await ctx.hourly.getReport(`phrep-${typo.id}`)).toMatchObject({ deletedAt: null, editedAt: null, totalKg: 1304.1 })
+    await noteHourlyChange(ctx.deps, { kind: 'edit', targetId: typo.id, remoteJid: PRODUCTION, text: 'wrong group, sorry', at: day5('12:19') })
+    expect((await ctx.hourly.getReport(`phrep-${typo.id}`))?.deletedAt).toEqual(day5('12:19'))
   })
 })

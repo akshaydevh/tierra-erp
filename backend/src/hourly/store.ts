@@ -2,6 +2,7 @@ import type postgres from 'postgres'
 import type { BulkReason, Completion, ReportLine } from './parse'
 
 // Hourly production reports and the runs they belong to (migration 0024). Postgres in the app; in memory for tests.
+// A report QC deleted stays, with deleted_at set, and is skipped wherever the run's reports are read.
 
 /** One hourly production report read from the production group. */
 export type HourlyReportRow = {
@@ -32,6 +33,10 @@ export type HourlyReportRow = {
   deltaKg: number | null
   /** Minutes the delta covers. */
   minutes: number | null
+  /** QC deleted the post: the report is out of its run (migration 0029). */
+  deletedAt: Date | null
+  /** QC edited the post: the report was read again from the new text. */
+  editedAt: Date | null
 }
 
 /** open: reports are due (asks at 65 min, admin and manager told at 75 min); closed: a closing report came; stale. */
@@ -67,7 +72,15 @@ export interface ProductionHourlyStore {
   /** False when that message was saved before (a webhook sent twice). */
   createReport(report: HourlyReportRow): Promise<boolean>
   getReport(id: string): Promise<HourlyReportRow | null>
-  /** The group's latest report posted before `before`. */
+  /** The report read from that WhatsApp message, deleted or not. */
+  reportByMessage(messageId: string): Promise<HourlyReportRow | null>
+  /** The report linked to `id` as the one before it (not deleted). */
+  reportAfter(id: string): Promise<HourlyReportRow | null>
+  /** Saves a report's figures, links, deletion and edit after QC deleted or edited a post. */
+  saveReport(report: HourlyReportRow): Promise<void>
+  /** The group's reports QC deleted or edited after `since`, oldest post first. */
+  changedSince(groupJid: string, since: Date): Promise<HourlyReportRow[]>
+  /** The group's latest report posted before `before`, not deleted. */
   reportBefore(groupJid: string, before: Date): Promise<HourlyReportRow | null>
   /** False when a run with that id exists. */
   createRun(run: HourlyRun): Promise<boolean>
@@ -111,6 +124,8 @@ function reportFromRow(row: Record<string, unknown>): HourlyReportRow {
     previousId: text(row.previous_id),
     deltaKg: number(row.delta_kg),
     minutes: number(row.minutes),
+    deletedAt: time(row.deleted_at),
+    editedAt: time(row.edited_at),
   }
 }
 
@@ -158,10 +173,42 @@ export class PgProductionHourlyStore implements ProductionHourlyStore {
     return row ? reportFromRow(row) : null
   }
 
+  async reportByMessage(messageId: string): Promise<HourlyReportRow | null> {
+    const [row] = await this.sql<Array<Record<string, unknown>>>`select * from production_hourly_reports where message_id = ${messageId}`
+    return row ? reportFromRow(row) : null
+  }
+
+  async reportAfter(id: string): Promise<HourlyReportRow | null> {
+    const [row] = await this.sql<Array<Record<string, unknown>>>`
+      select * from production_hourly_reports where previous_id = ${id} and deleted_at is null
+      order by posted_at, created_at limit 1`
+    return row ? reportFromRow(row) : null
+  }
+
+  async saveReport(report: HourlyReportRow): Promise<void> {
+    await this.sql`
+      update production_hourly_reports set
+        from_text = ${report.fromText}, closing = ${report.closing}, total_kg = ${report.totalKg},
+        total_from_lines = ${report.totalFromLines}, bulk_bags = ${report.bulkBags}, bulk_kg = ${report.bulkKg},
+        bulk_reasons = ${JSON.stringify(report.bulkReasons)}::text::jsonb, notes = ${JSON.stringify(report.notes)}::text::jsonb,
+        lines = ${JSON.stringify(report.lines)}::text::jsonb, previous_id = ${report.previousId}, delta_kg = ${report.deltaKg},
+        minutes = ${report.minutes}, deleted_at = ${iso(report.deletedAt)}::timestamptz, edited_at = ${iso(report.editedAt)}::timestamptz
+      where id = ${report.id}`
+  }
+
+  async changedSince(groupJid: string, since: Date): Promise<HourlyReportRow[]> {
+    const rows = await this.sql<Array<Record<string, unknown>>>`
+      select * from production_hourly_reports
+      where group_jid = ${groupJid}
+        and (deleted_at > ${iso(since)}::timestamptz or edited_at > ${iso(since)}::timestamptz)
+      order by posted_at`
+    return rows.map(reportFromRow)
+  }
+
   async reportBefore(groupJid: string, before: Date): Promise<HourlyReportRow | null> {
     const [row] = await this.sql<Array<Record<string, unknown>>>`
       select * from production_hourly_reports
-      where group_jid = ${groupJid} and posted_at < ${iso(before)}::timestamptz
+      where group_jid = ${groupJid} and posted_at < ${iso(before)}::timestamptz and deleted_at is null
       order by posted_at desc, created_at desc limit 1`
     return row ? reportFromRow(row) : null
   }
@@ -219,9 +266,34 @@ export class MemoryProductionHourlyStore implements ProductionHourlyStore {
     return report ? structuredClone(report) : null
   }
 
+  async reportByMessage(messageId: string): Promise<HourlyReportRow | null> {
+    const found = [...this.reports.values()].find((row) => row.messageId === messageId)
+    return found ? structuredClone(found) : null
+  }
+
+  async reportAfter(id: string): Promise<HourlyReportRow | null> {
+    const found = [...this.reports.values()]
+      .filter((row) => row.previousId === id && !row.deletedAt)
+      .sort((a, b) => a.postedAt.getTime() - b.postedAt.getTime())[0]
+    return found ? structuredClone(found) : null
+  }
+
+  async saveReport(report: HourlyReportRow): Promise<void> {
+    const current = this.reports.get(report.id)
+    if (current) this.reports.set(report.id, structuredClone({ ...report, messageId: current.messageId, postedAt: current.postedAt }))
+  }
+
+  async changedSince(groupJid: string, since: Date): Promise<HourlyReportRow[]> {
+    const after = (at: Date | null) => at !== null && at.getTime() > since.getTime()
+    return [...this.reports.values()]
+      .filter((row) => row.groupJid === groupJid && (after(row.deletedAt) || after(row.editedAt)))
+      .sort((a, b) => a.postedAt.getTime() - b.postedAt.getTime())
+      .map((row) => structuredClone(row))
+  }
+
   async reportBefore(groupJid: string, before: Date): Promise<HourlyReportRow | null> {
     const found = [...this.reports.values()]
-      .filter((row) => row.groupJid === groupJid && row.postedAt.getTime() < before.getTime())
+      .filter((row) => row.groupJid === groupJid && row.postedAt.getTime() < before.getTime() && !row.deletedAt)
       .sort((a, b) => b.postedAt.getTime() - a.postedAt.getTime())[0]
     return found ? structuredClone(found) : null
   }
