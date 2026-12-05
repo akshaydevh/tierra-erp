@@ -134,7 +134,7 @@ export function reportText(input: ReportInput): string {
   return lines.join('\n')
 }
 
-/** For the report groups: caliper photos came without RM or FG in the caption, so they were not read. */
+/** For the report groups and the group the photos came in: caliper photos without RM or FG in the caption, not read. */
 export function noCaptionText(input: { at: Date; senderName: string | null; photos: number; caption: string | null }): string {
   const photos = `${input.photos} photo${input.photos === 1 ? '' : 's'}`
   const said = input.caption ? `the caption "${input.caption}" does not say RM or FG` : 'there was no caption'

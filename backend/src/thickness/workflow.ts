@@ -20,8 +20,8 @@ import { captionStage, isThicknessCaption, parseTarget, stageWord } from './targ
 // - Each post queues a burst job QUIET_MS later. The job of the sender's last post takes their recent posts as one
 //   burst. QC's caption decides RM or FG; the photos never overrule it (JP 2026-12-05: Jev called an RM album FG).
 //   Without RM or FG in the caption the burst is not read: when the caption is about thickness, or TypeSafe Jev sees
-//   caliper readings in two of the photos, the report groups are told the caption is missing; other photos are left
-//   alone. A thickness burst is read photo by photo by the vision model.
+//   caliper readings in two of the photos, the report groups and the group the photos came in (Qc Dept) are told the
+//   caption is missing; other photos are left alone. A thickness burst is read photo by photo by the vision model.
 // - The readings, average, SD and expected off-band share go to every group with the thickness_report process. When
 //   more than 5% of slices are expected off-band, the admin gets a DM.
 
@@ -126,12 +126,12 @@ async function reportGroups(deps: AgentDeps): Promise<string[]> {
   return (await deps.store.listWaGroups()).filter((group) => hasProcess(group, 'thickness_report')).map((group) => group.jid)
 }
 
-/** Queues the check's report text (the report, or the missing-caption note) for every report group. */
-async function queueReports(deps: AgentDeps, checkId: string): Promise<void> {
+/** Queues the check's report text (the report, or the missing-caption note) for every report group, and `also`. */
+async function queueReports(deps: AgentDeps, checkId: string, also: string[] = []): Promise<void> {
   const groups = await reportGroups(deps)
   if (!groups.length) console.log(`thickness check ${checkId}: no WhatsApp group has the thickness report process`)
   const now = deps.now()
-  for (const jid of groups) {
+  for (const jid of new Set([...groups, ...also])) {
     await deps.enqueue({
       kind: JOB_THICKNESS_SEND,
       payload: { checkId, jid },
@@ -250,7 +250,8 @@ export async function processBurst(deps: AgentDeps, payload: BurstPayload): Prom
       check.status = 'no_caption'
       check.reportText = noCaptionText({ at: startedAt, senderName: check.senderName, photos: photos.length, caption })
       await thickness.store.saveCheck(check)
-      await queueReports(deps, checkId)
+      // QC posted the photos there, so they see what to fix (JP 2026-12-05)
+      await queueReports(deps, checkId, [groupJid])
       return
     }
     await thickness.store.saveCheck(check)

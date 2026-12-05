@@ -189,14 +189,14 @@ describe('slice-thickness SD from the QC group', () => {
     expect([...fg.thickness.checks.values()][0]).toMatchObject({ stage: 'fg', stageSource: 'caption' })
   })
 
-  it('tells the report group when thickness photos come without RM or FG in the caption, and reads nothing', async () => {
+  it('tells the report group and Qc Dept when thickness photos come without RM or FG in the caption, and reads nothing', async () => {
     const ctx = await setup({ classify: async () => ({ choice: 'fg_reading', probability: 0.92 }) })
     await album(ctx, 10, null)
     await settle(ctx)
     expect(ctx.read).not.toHaveBeenCalled()
     expect([...ctx.thickness.checks.values()][0]).toMatchObject({ status: 'no_caption', stage: null, stats: null, jevChoice: 'fg_reading', caption: null })
-    expect(ctx.sent).toHaveLength(1)
-    expect(ctx.sent[0].number).toBe(REPORT)
+    expect(ctx.sent.map((row) => row.number).sort()).toEqual([QC, REPORT].sort())
+    expect(ctx.sent[0].text).toBe(ctx.sent[1].text)
     expect(ctx.sent[0].text).toBe(
       ensureTierraPrefix(
         [
@@ -214,6 +214,13 @@ describe('slice-thickness SD from the QC group', () => {
     await settle(vague)
     expect([...vague.thickness.checks.values()][0]).toMatchObject({ status: 'no_caption' })
     expect(vague.sent[0].text).toContain('⚠️ 4 photos of thickness readings, but the caption "Thickness" does not say RM or FG, so they were not read.')
+
+    // Qc Dept also set to get the reports: the note still goes there once
+    const both = await setup({ classify: async () => ({ choice: 'rm_reading', probability: 0.9 }) })
+    await both.store.saveWaGroup(QC, { subject: 'Qc Dept Tierra', processes: ['thickness_watch', 'thickness_report'] })
+    await album(both, 10, null)
+    await settle(both)
+    expect(both.sent.map((row) => row.number).sort()).toEqual([QC, REPORT].sort())
   })
 
   it('reads readings captioned just "RM" or "FG" as that stage, once Jev sees caliper readings', async () => {
