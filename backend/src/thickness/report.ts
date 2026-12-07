@@ -1,11 +1,12 @@
-import { ALERT_OFF_PCT, type CheckStats } from './stats'
+import { ALERT_OFF_PCT, SD_FLAG_MM, sdFlagged, type CheckStats } from './stats'
 import type { Stage, StageTarget } from './target'
 
 // What the dedicated group sees for each check, and the alert the admin (Alex) gets when too many slices are
 // expected off-band. WhatsApp formatting: *bold*, ``` monospace block. The group post follows the layout JP gave on
 // 2026-12-03: stage and brand, time and sender, target, mean, the readings five to a row with low / high / SD in a
 // monospace block, then the photos skipped. The mean shows only with a range or no target: against a single target
-// value the SD is taken around that target (stats.ts), and the mean adds nothing (JP, 2026-12-03).
+// value the SD is taken around that target (stats.ts), and the mean adds nothing (JP, 2026-12-03). An SD above
+// 0.05 mm gets a ⚠️ on its line (JP, 2026-12-07).
 
 export type ReportInput = {
   stage: Stage
@@ -98,7 +99,7 @@ function readingsBlock(readings: ReportInput['readings'], stats: CheckStats): st
     const photo = photoOf(readings, value)
     return photo === null ? '' : `  (photo ${photo})`
   }
-  return ['```', ...rows, '', `Low   ${two(stats.min)}${at(stats.min)}`, `High  ${two(stats.max)}${at(stats.max)}`, `SD    ${two(stats.sd)}`, '```'].join('\n')
+  return ['```', ...rows, '', `Low   ${two(stats.min)}${at(stats.min)}`, `High  ${two(stats.max)}${at(stats.max)}`, `SD    ${two(stats.sd)}${sdFlagged(stats) ? `  ⚠️ above ${two(SD_FLAG_MM)}` : ''}`, '```'].join('\n')
 }
 
 function skippedText(leftOut: ReportInput['leftOut']): string | null {
@@ -153,7 +154,7 @@ export function alertText(input: ReportInput & { groupName: string | null }): st
     `⚠️ *Thickness alert* · ${input.stage.toUpperCase()} · ${istTime(input.at)}`,
     `About ${stats.expectedOffPct}% of slices are expected outside the band (alert above ${ALERT_OFF_PCT}%).`,
     targetLine(input),
-    `Average ${two(stats.mean)}${stats.offTarget !== null && Math.abs(stats.offTarget) >= 0.005 ? ` (${offTargetText(stats.offTarget, 'middle')})` : ''} · SD ${two(stats.sd)}`,
+    `Average ${two(stats.mean)}${stats.offTarget !== null && Math.abs(stats.offTarget) >= 0.005 ? ` (${offTargetText(stats.offTarget, 'middle')})` : ''} · SD ${two(stats.sd)}${sdFlagged(stats) ? ' ⚠️' : ''}`,
     `Readings: ${input.readings.map((reading) => two(reading.valueMm)).join(' ')}`,
   ]
   const by = [input.senderName ? `Posted by ${input.senderName}` : 'Posted', input.groupName ? `in ${input.groupName}` : null]

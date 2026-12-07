@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { checkStats, needsAlert, normalCdf } from './stats'
+import { checkStats, needsAlert, normalCdf, sdFlagged, type CheckStats } from './stats'
 
 const BAND_RM = { min: 1.5, max: 1.8, mean: 1.65 }
 
@@ -42,6 +42,15 @@ describe('a thickness check', () => {
     expect(checkStats([1.6, 1.7], BAND_RM)).toBeNull()
     expect(checkStats([1.7, 1.7, 1.7], BAND_RM)).toMatchObject({ sd: 0, expectedOffPct: 0 })
     expect(checkStats([1.9, 1.9, 1.9], BAND_RM)).toMatchObject({ sd: 0, expectedOffPct: 100, outOfBand: 3 })
+  })
+
+  it('flags an SD above 0.05 mm as the report prints it', () => {
+    const withSd = (sd: number) => ({ n: 10, mean: 1.7, sd, min: 1.6, max: 1.8, outOfBand: null, expectedOffPct: null, offTarget: null }) satisfies CheckStats
+    expect(sdFlagged(withSd(0.05))).toBe(false)
+    expect(sdFlagged(withSd(0.054))).toBe(false) // prints 0.05
+    expect(sdFlagged(withSd(0.056))).toBe(true) // prints 0.06
+    expect(sdFlagged(withSd(0.119))).toBe(true)
+    expect(sdFlagged(null)).toBe(false)
   })
 
   it('uses the standard normal curve', () => {

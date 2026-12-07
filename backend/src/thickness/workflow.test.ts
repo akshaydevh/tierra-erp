@@ -147,8 +147,9 @@ describe('slice-thickness SD from the QC group', () => {
     await album(ctx, 10, 'RM Thickness')
     await settle(ctx)
     expect(ctx.sent.map((row) => row.number)).toEqual([REPORT])
-    expect(ctx.sent[0].text).toContain('📏 Band: all 10 inside · about 1.4% expected off-band')
-    expect(ctx.sent[0].text).not.toContain('⚠️')
+    expect(ctx.sent[0].text).toContain('📏 Band: all 10 inside · about 1.4% expected off-band\n')
+    // the SD (0.061) is still over 0.05 mm: flagged in the report, but no DM to the admin
+    expect(ctx.sent[0].text).toContain('SD    0.06  ⚠️ above 0.05\n')
   })
 
   it('shows yesterday\'s target labelled without alerting, and ignores an older one', async () => {

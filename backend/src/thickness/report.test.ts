@@ -34,7 +34,7 @@ describe('the thickness report', () => {
         '',
         'Low   1.34  (photo 7)',
         'High  1.86  (photo 9)',
-        'SD    0.14',
+        'SD    0.14  ⚠️ above 0.05',
         '```',
         '⚠️ Photo Id skipped: 15 (not clear)',
       ].join('\n'),

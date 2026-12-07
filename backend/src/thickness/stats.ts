@@ -29,6 +29,14 @@ export const MIN_READINGS = 3
 /** Alex is told when more than this share of slices is expected outside the band (agreed with JP 2026-12-01). */
 export const ALERT_OFF_PCT = 5
 
+/** The report flags an SD above this, whatever the target (JP 2026-12-07). */
+export const SD_FLAG_MM = 0.05
+
+/** The SD as the report prints it (two decimals) is above SD_FLAG_MM: 0.06 and up, so "0.05" never shows flagged. */
+export function sdFlagged(stats: CheckStats | null): boolean {
+  return Boolean(stats && Number(stats.sd.toFixed(2)) > SD_FLAG_MM)
+}
+
 /** Standard normal CDF (Abramowitz–Stegun 26.2.17, error below 7.5e-8). */
 export function normalCdf(z: number): number {
   const t = 1 / (1 + 0.2316419 * Math.abs(z))
