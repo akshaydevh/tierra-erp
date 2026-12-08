@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
-import type { GroupProcess, Me, PartyGroup, PartyMember, PartyRow, WaGroupRow } from '@/lib/types'
+import type { GroupProcess, Me, PartyGroup, PartyMember, PartyRow, RemindersState, WaGroupRow } from '@/lib/types'
 
 type GroupDraft = { partyGroupId: string; sendSo: boolean; processes: string[] }
 
@@ -19,6 +19,11 @@ function memberLabel(member: PartyMember): string {
 
 async function readJson<T>(response: Response): Promise<T | null> {
   return (await response.json().catch(() => null)) as T | null
+}
+
+/** "8 Dec, 3:50 pm" in IST. */
+function changedAt(iso: string): string {
+  return new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' })
 }
 
 /** The party-group editor: a name, a short name, and its PANs (every branch card) and / or single card codes. */
@@ -225,6 +230,9 @@ export function GroupsPanel({ me, view }: { me: Me; view: 'groups' | 'customers'
   const [partyError, setPartyError] = useState('')
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<GroupFilter>('all')
+  const [reminders, setReminders] = useState<RemindersState | null>(null)
+  const [remindersPending, setRemindersPending] = useState(false)
+  const [remindersError, setRemindersError] = useState('')
 
   const loadParties = useCallback(async () => {
     const response = await fetch('/api/party-groups')
@@ -235,9 +243,10 @@ export function GroupsPanel({ me, view }: { me: Me; view: 'groups' | 'customers'
   const loadGroups = useCallback(async () => {
     if (!canManage) return
     const response = await fetch('/api/whatsapp/groups')
-    const body = await readJson<{ groups?: WaGroupRow[]; processCatalogue?: GroupProcess[]; error?: string }>(response)
+    const body = await readJson<{ groups?: WaGroupRow[]; processCatalogue?: GroupProcess[]; reminders?: RemindersState; error?: string }>(response)
     setGroups(body?.groups ?? [])
     setCatalogue(body?.processCatalogue ?? [])
+    setReminders(body?.reminders ?? null)
     setGatewayError(body?.error ?? (response.ok ? '' : 'Could not load WhatsApp groups'))
     setLoaded(true)
   }, [canManage])
@@ -284,6 +293,28 @@ export function GroupsPanel({ me, view }: { me: Me; view: 'groups' | 'customers'
     cancel(group)
     setSavedId(group.id)
     await loadGroups()
+  }
+
+  async function setPaused(paused: boolean) {
+    setRemindersPending(true)
+    setRemindersError('')
+    try {
+      const response = await fetch('/api/whatsapp/reminders', {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ paused }),
+      })
+      const body = await readJson<{ reminders?: RemindersState; error?: string }>(response)
+      if (!response.ok || !body?.reminders) {
+        setRemindersError(body?.error ?? `Could not ${paused ? 'pause' : 'resume'} reminders`)
+        return
+      }
+      setReminders(body.reminders)
+    } catch {
+      setRemindersError(`Could not reach the server to ${paused ? 'pause' : 'resume'} reminders. Try again.`)
+    } finally {
+      setRemindersPending(false)
+    }
   }
 
   async function removeParty(party: PartyGroup) {
@@ -342,6 +373,24 @@ export function GroupsPanel({ me, view }: { me: Me; view: 'groups' | 'customers'
                 </dl>
               </details>
             ) : null}
+            {reminders ? (
+              <div className={reminders.paused ? 'notice amber' : 'notice'} role="status">
+                <p>
+                  {reminders.paused
+                    ? `Reminders paused${reminders.at ? ` since ${changedAt(reminders.at)}` : ''}. Tierra AI asks for no missing hourly report and asks nothing about production incidents; hourly output posts and incident logging carry on.`
+                    : 'Reminders are on: Tierra AI asks for missing hourly reports, tells the admin and manager, and asks about production incidents.'}
+                </p>
+                <button
+                  type="button"
+                  className={reminders.paused ? 'btn-pri' : 'btn-sec'}
+                  disabled={remindersPending}
+                  onClick={() => void setPaused(!reminders.paused)}
+                >
+                  {reminders.paused ? 'Resume reminders' : 'Pause reminders'}
+                </button>
+              </div>
+            ) : null}
+            {remindersError ? <p className="formerror">{remindersError}</p> : null}
             <div className="toolbar">
               <div className="search">
                 <label className="sr" htmlFor="group-search">

@@ -524,6 +524,9 @@ export type WaGroupRow = {
 /** A plant process a WhatsApp group can take part in (Settings → WhatsApp groups). */
 export type GroupProcess = { id: string; label: string; description: string }
 
+/** Tierra AI's reminders (hourly-report asks, production-incident questions), paused or on; `at`: when last changed. */
+export type RemindersState = { paused: boolean; at: string | null }
+
 export type CustomerPoStatus = 'received' | 'needs_review' | 'awaiting_proceed' | 'short' | 'checked' | 'cancelled'
 export type CheckVerdict = 'pass' | 'pass_with_incoming' | 'fail'
 

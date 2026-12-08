@@ -1996,11 +1996,26 @@ describe('roles and sign-in', () => {
         expect.objectContaining({ id: 'production_hourly_report', label: 'Hourly output report' }),
         expect.objectContaining({ id: 'thickness_report', label: 'Thickness SD report' }),
       ],
+      reminders: { paused: false, at: null },
     })
     ctx.evolution.failGroups = true
     const down = await ctx.app.request('/api/whatsapp/groups', { headers: { cookie: admin } })
     expect(down.status).toBe(200)
-    expect(await down.json()).toEqual({ groups: [], processCatalogue: expect.any(Array), error: 'WhatsApp gateway is unavailable' })
+    expect(await down.json()).toEqual({ groups: [], processCatalogue: expect.any(Array), reminders: { paused: false, at: null }, error: 'WhatsApp gateway is unavailable' })
+  })
+
+  it('lets the admin pause and resume reminders', async () => {
+    const put = (cookie: string, body: unknown) =>
+      ctx.app.request('/api/whatsapp/reminders', { method: 'PUT', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify(body) })
+    const office = await login(ctx.app, 'anju@tierra.test')
+    expect((await put(office, { paused: true })).status).toBe(403)
+    const admin = await login(ctx.app, 'alex.thomas@tierra.test')
+    expect((await put(admin, { paused: 'yes' })).status).toBe(400)
+    const paused = await put(admin, { paused: true })
+    expect(await paused.json()).toEqual({ reminders: { paused: true, at: expect.any(String) } })
+    const listed = (await (await ctx.app.request('/api/whatsapp/groups', { headers: { cookie: admin } })).json()) as { reminders: unknown }
+    expect(listed.reminders).toEqual({ paused: true, at: expect.any(String) })
+    expect(await (await put(admin, { paused: false })).json()).toEqual({ reminders: { paused: false, at: expect.any(String) } })
   })
 
   it('stops sign-in after 10 wrong passwords from the same address', async () => {

@@ -940,6 +940,7 @@ td .sub { font-weight: 400; }
 }
 .notice p { flex: 1 1 320px; min-width: 0; }
 .notice.error { background: rgba(229, 62, 62, 0.08); color: var(--coral); }
+.notice.amber { background: rgba(217, 119, 6, 0.1); color: var(--amber); }
 .daylist { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
 .daycard { display: flex; flex-direction: column; gap: 12px; padding: 20px; }
 .daytop { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }

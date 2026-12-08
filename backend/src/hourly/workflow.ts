@@ -4,6 +4,7 @@ import { istToday } from '../agent/refs'
 import { ensureTierraPrefix, sendDm } from '../agent/send'
 import type { Role } from '../db/types'
 import { hasProcess } from '../domain/group-processes'
+import { remindersPaused } from '../domain/reminders'
 import { clockTime, duration, tagsFor } from '../stops/workflow'
 import { messageTime } from '../thickness/workflow'
 import { isBotEcho } from '../whatsapp/brand'
@@ -448,6 +449,8 @@ async function waitingRun(deps: AgentDeps, runId: string, anchor: string): Promi
     await store.saveRun({ ...run, status: 'stale', closedAt: deps.now() })
     return null
   }
+  // reminders paused in Settings: this ask (or the admin/manager message) is dropped; asks start again at the next report
+  if (await remindersPaused(deps.store)) return null
   return run
 }
 

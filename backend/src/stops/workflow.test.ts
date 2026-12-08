@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { AgentDeps } from '../agent/deps'
 import { ensureTierraPrefix } from '../agent/send'
 import { MemoryStore } from '../db/memory'
+import { setRemindersPaused } from '../domain/reminders'
 import { runDueJobs } from '../jobs/worker'
 import type { EvolutionClient, GroupParticipant } from '../whatsapp/evolution'
 import type { IncomingMessage } from '../whatsapp/parse'
@@ -659,5 +660,30 @@ describe('production incidents beyond the line stopping (JP 2026-12-04)', () => 
     await settle(ctx, minutes(45))
     expect(last(ctx).text).toBe(ensureTierraPrefix('@919800000011 No reply yet about "Metal detected in P2" at 14:10. What caused it? Reply to this message.'))
     expect(only(ctx)).toMatchObject({ kind: 'metal', causeAsks: 2 })
+  })
+})
+
+describe('with reminders paused in Settings (8 Dec 2026)', () => {
+  it('asks nothing about stops or incidents, but still logs them; once resumed, the next incident is asked about', async () => {
+    const ctx = await setup()
+    await setRemindersPaused(ctx.store, true, T0, null)
+    await say(ctx, 'Production stopped', T0)
+    await settle(ctx, minutes(61))
+    await say(ctx, 'Restarted', minutes(95), { sender: VISHNU, name: 'Vishnupriya' })
+    await settle(ctx, minutes(96))
+    await say(ctx, 'Airleak observed in P2', minutes(100))
+    await settle(ctx, minutes(160))
+    expect(ctx.sent).toHaveLength(0)
+    const logged = [...ctx.stops.stops.values()]
+    expect(logged.map((stop) => [stop.kind, stop.status])).toEqual([
+      ['production_stop', 'restarted'],
+      ['air_leak', 'reported'],
+    ])
+    expect(logged[0]).toMatchObject({ minutes: 95, causeAsks: 0, fixAsks: 0, lastQuestion: null })
+
+    await setRemindersPaused(ctx.store, false, minutes(170), null)
+    await say(ctx, 'Airleak observed in P1', minutes(180))
+    await settle(ctx, minutes(195))
+    expect(texts(ctx)).toEqual([ensureTierraPrefix('@919800000011 About "Airleak observed in P1" at 17:10.\nWhat caused it? Reply to this message.')])
   })
 })

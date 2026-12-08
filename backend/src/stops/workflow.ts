@@ -3,6 +3,7 @@ import { knownGroup } from '../agent/groups'
 import { istToday } from '../agent/refs'
 import { ensureTierraPrefix } from '../agent/send'
 import { hasProcess } from '../domain/group-processes'
+import { remindersPaused } from '../domain/reminders'
 import { messageTime } from '../thickness/workflow'
 import { isBotEcho } from '../whatsapp/brand'
 import { learnParticipants, lidKey } from '../whatsapp/identity'
@@ -604,7 +605,7 @@ type AskContext = {
 
 async function askNext(deps: AgentDeps, stop: ProductionStop, context: AskContext): Promise<void> {
   const stops = deps.productionStops
-  if (!stops) return
+  if (!stops || (await remindersPaused(deps.store))) return
   if (isComplete(stop)) {
     await sendLogged(deps, stop, null)
     return
@@ -790,6 +791,8 @@ async function sendRestarted(deps: AgentDeps, stopId: string): Promise<void> {
   const stops = deps.productionStops
   const found = await stops?.store.getStop(stopId)
   if (!stops || !found || found.status !== 'restarted' || found.loggedAt) return
+  // reminders paused in Settings: no restart reply or question (the restart is recorded all the same)
+  if (await remindersPaused(deps.store)) return
   const stop = await judgePending(deps, found)
   const tags = await tagsFor(deps, stop.groupJid, stopPeople(stop))
   if (isComplete(stop)) {
@@ -811,6 +814,7 @@ async function sendReminder(deps: AgentDeps, stopId: string): Promise<void> {
   const stops = deps.productionStops
   const found = await stops?.store.getStop(stopId)
   if (!stops || !found || found.status !== 'open' || found.remindedAt) return
+  if (await remindersPaused(deps.store)) return
   const now = deps.now()
   // a webhook that came in late queued this early
   if (now.getTime() - found.stoppedAt.getTime() < REMIND_AFTER_MS - 60_000) return
@@ -838,6 +842,7 @@ async function sendNudge(deps: AgentDeps, stopId: string, askedAt: string): Prom
   const stop = await deps.productionStops?.store.getStop(stopId)
   if (!stop || !asksAgain(stop) || stop.loggedAt || !stop.lastQuestion) return
   if (stop.askedAt?.toISOString() !== askedAt || nextField(stop) !== stop.lastQuestion) return
+  if (await remindersPaused(deps.store)) return
   const field = stop.lastQuestion
   const tags = await tagsFor(deps, stop.groupJid, stopPeople(stop))
   let about: string
@@ -859,6 +864,7 @@ async function sendIncidentCheck(deps: AgentDeps, stopId: string): Promise<void>
   const stops = deps.productionStops
   const found = await stops?.store.getStop(stopId)
   if (!stops || !found || found.status !== 'reported' || found.loggedAt || found.lastQuestion) return
+  if (await remindersPaused(deps.store)) return
   const now = deps.now()
   // a webhook that came in late queued this early
   if (now.getTime() - found.stoppedAt.getTime() < INCIDENT_ASK_AFTER_MS - 60_000) return

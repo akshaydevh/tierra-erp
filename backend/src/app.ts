@@ -90,6 +90,7 @@ import { peelingRoutes, type PeelingIngest } from './peeling/ingest'
 import { peelingDay } from './queries/peeling'
 import { productionStatusDay } from './queries/production-status'
 import { GROUP_PROCESSES, GROUP_PROCESS_IDS, groupProcesses, type GroupProcessId } from './domain/group-processes'
+import { remindersState, setRemindersPaused } from './domain/reminders'
 import {
   categoryNameSchema,
   categoryUpdateSchema,
@@ -211,6 +212,7 @@ const dailyInputsSchema = z
   .strict()
 
 const reportSettingsSchema = z.object({ outwardsBasis: z.enum(OUTWARDS_BASES) })
+const remindersSchema = z.object({ paused: z.boolean() })
 
 function oneOf<T extends string>(value: string | undefined, allowed: readonly T[], fallback: T): T {
   return allowed.includes(value as T) ? (value as T) : fallback
@@ -1349,7 +1351,18 @@ export function createApp(deps: AppDeps) {
         })),
     ]
     const processCatalogue = GROUP_PROCESSES.map(({ id, label, description }) => ({ id, label, description }))
-    return c.json(error ? { groups, processCatalogue, error } : { groups, processCatalogue })
+    const reminders = await remindersState(deps.store)
+    return c.json(error ? { groups, processCatalogue, reminders, error } : { groups, processCatalogue, reminders })
+  })
+
+  /** Pauses or resumes Tierra AI's reminders: hourly-report asks and production-incident questions (domain/reminders.ts). */
+  app.put('/api/whatsapp/reminders', async (c) => {
+    const user = await userFrom(c.req.header('cookie'))
+    if (!user) return c.json({ error: 'Unauthorized' }, 401)
+    if (user.role !== 'admin') return c.json({ error: 'Only an admin can pause or resume reminders' }, 403)
+    const parsed = remindersSchema.safeParse(await c.req.json().catch(() => null))
+    if (!parsed.success) return c.json({ error: 'Say whether reminders are paused' }, 400)
+    return c.json({ reminders: await setRemindersPaused(deps.store, parsed.data.paused, deps.now(), user.id) })
   })
 
   app.get('/api/whatsapp/groups/:jid', async (c) => {

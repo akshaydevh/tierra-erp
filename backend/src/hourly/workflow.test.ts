@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { AgentDeps } from '../agent/deps'
 import { ensureTierraPrefix } from '../agent/send'
 import { MemoryStore } from '../db/memory'
+import { setRemindersPaused } from '../domain/reminders'
 import { runDueJobs } from '../jobs/worker'
 import { sealedEdit } from '../test/sealed-edit'
 import { acceptWebhook } from '../whatsapp/accept'
@@ -321,6 +322,39 @@ const LETS_TRY = (pouches: number, kg: number) =>
   `*Production report from 09:41 am to till now*\n\nLet's try\n\n54g -  ${pouches}  pouches = ${kg} kg\n\n#Bulkbag - 0 bag  (Approx.12 kg)\n\n*Total production = ${kg} kg*\n\nMachine count may vary due to power failure`
 const WITH_KOREAN = `*Production report from 09:41 am to till now*\n\nLet's try\n\n54g -  28634  pouches = 1546.24 kg\n\nToo Yumm Korean\n\n60g - 2330 pouches = 139.8 kg\n\n#Bulkbag - 5 bags = 60 kg\n\n*Total production = 1746.04 kg*`
 const day4 = (time: string) => new Date(`2026-12-04T${time}:00+05:30`)
+
+describe('with reminders paused in Settings (8 Dec 2026)', () => {
+  it('sends no ask and no admin/manager message, but still posts the output; once resumed, asks start from the next report', async () => {
+    const ctx = await setup()
+    const first = new Date('2026-11-19T11:18:00+05:30')
+    const later = (n: number) => new Date(first.getTime() + n * 60_000)
+    await say(ctx, REPORT_1, first)
+    await settle(ctx)
+    expect(to(ctx, OUTPUT)).toHaveLength(1)
+    await setRemindersPaused(ctx.store, true, later(10), null)
+    for (const n of [65, 75, 130, 195, 260]) await settle(ctx, later(n))
+    expect(to(ctx, PRODUCTION)).toHaveLength(0)
+    expect(ctx.sent.filter((row) => row.number !== OUTPUT)).toHaveLength(0)
+
+    // a report while paused is still posted, and still asks nothing
+    await say(ctx, REPORT_2, later(270))
+    await settle(ctx, later(271))
+    expect(to(ctx, OUTPUT)).toHaveLength(2)
+    await settle(ctx, later(340))
+    await settle(ctx, later(346))
+    expect(to(ctx, PRODUCTION)).toHaveLength(0)
+
+    // resumed: the asks for the report before are not sent late; the next report's are
+    await setRemindersPaused(ctx.store, false, later(350), null)
+    await settle(ctx, later(400))
+    expect(to(ctx, PRODUCTION)).toHaveLength(0)
+    await say(ctx, REPORT_2, later(410))
+    await settle(ctx, later(476))
+    expect(to(ctx, PRODUCTION).map((row) => row.text)).toEqual([
+      ensureTierraPrefix('@919800000012 The last production report was at 18:08, 1 h 6 min ago. Please post the production report.'),
+    ])
+  })
+})
 
 describe('a product posted as completed', () => {
   it('pauses the asks once every product of the latest report is completed, until the next report', async () => {
