@@ -43,6 +43,11 @@ export const THICKNESS_ALERT_PURPOSE = 'thickness_alert'
 export const QUIET_MS = 90_000
 /** How far back from the sender's last post a burst reaches. */
 export const WINDOW_MS = 20 * 60_000
+/**
+ * A target posted this soon after the album still counts for it: QC often sends the target right after the photos
+ * (2026-12-09: "Targeted RM thickness 1.6 mm" seconds after the RM album).
+ */
+export const TARGET_AFTER_MS = 10 * 60_000
 
 type BurstPayload = { groupJid: string; senderJid: string; messageId: string; receivedAt: string }
 
@@ -301,7 +306,8 @@ export async function processBurst(deps: AgentDeps, payload: BurstPayload): Prom
     }
   }
 
-  const latestTarget = await thickness.store.targetFor(stage, check.endedAt)
+  const targetUpTo = new Date(Math.min(deps.now().getTime(), check.endedAt.getTime() + TARGET_AFTER_MS))
+  const latestTarget = await thickness.store.targetFor(stage, targetUpTo)
   // yesterday's target still shows (labelled), an older one is likely another brand's run
   const target = latestTarget && latestTarget.istDate >= dayBefore(istDate) ? latestTarget : null
   const stageTarget = target?.[stage] ?? null

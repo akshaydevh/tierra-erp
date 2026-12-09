@@ -152,6 +152,18 @@ describe('slice-thickness SD from the QC group', () => {
     expect(ctx.sent[0].text).toContain('SD    0.06  ⚠️ above 0.05\n')
   })
 
+  it('takes a target QC posts just after the album over yesterday\'s (Albin, 9 Dec 2026)', async () => {
+    const ctx = await setup()
+    await noteThicknessPost(ctx.deps, post(TARGET_POST, { kind: 'text', at: new Date('2026-11-30T09:00:00+05:30') }))
+    await album(ctx, 10, 'RM thickness')
+    // the album's photos are at 11:01:00; the target follows half a minute later, before the burst is read
+    await noteThicknessPost(ctx.deps, post('Targeted RM thickness 1.6 mm', { kind: 'text', at: new Date(T0.getTime() + 90_000) }))
+    await settle(ctx)
+    const report = ctx.sent.find((row) => row.number === REPORT)?.text ?? ''
+    expect(report).toContain('*RM Thickness*\n11:01 AM · Anjali Suresh\n🎯 Target: 1.60 mm\nReadings (10)')
+    expect([...ctx.thickness.checks.values()][0]).toMatchObject({ status: 'reported', target: { min: null, max: null, mean: 1.6 }, caption: 'RM thickness' })
+  })
+
   it('shows yesterday\'s target labelled without alerting, and ignores an older one', async () => {
     const yesterday = await setup()
     await noteThicknessPost(yesterday.deps, post(TARGET_POST, { kind: 'text', at: new Date('2026-11-30T09:00:00+05:30') }))

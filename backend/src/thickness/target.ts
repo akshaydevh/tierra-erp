@@ -6,6 +6,11 @@
 //   _Targeted thickness_
 //   RM :  *1.5mm - 1.8mm*
 //   FG :   *1.2mm - 1.5mm*
+//
+// Since Dec 2026 QC also posts one stage per message, right after its album and without a brand:
+//
+//   Targeted RM thickness 1.6 mm
+//   Targeted FG thickness 1.3 mm
 
 export type Stage = 'rm' | 'fg'
 
@@ -29,8 +34,10 @@ const MIN_MM = 0.5
 const MAX_MM = 4
 
 const NUMBER = String.raw`(\d+(?:\.\d+)?)`
-const RANGE = new RegExp(String.raw`^\s*(RM|FG)\b[^\d\n]{0,30}?${NUMBER}\s*(?:mm)?\s*(?:-|–|—|to|~)\s*${NUMBER}\s*(?:mm)?`, 'i')
-const SINGLE = new RegExp(String.raw`^\s*(RM|FG)\b[^\d\n]{0,30}?${NUMBER}\s*(?:mm)?\s*$`, 'i')
+/** "RM : …", or "Targeted RM thickness …" (2026-12-09). */
+const STAGE = String.raw`^\s*(?:target(?:ed)?\s+(?:thickness\s+)?)?(RM|FG)\b`
+const RANGE = new RegExp(String.raw`${STAGE}[^\d\n]{0,30}?${NUMBER}\s*(?:mm)?\s*(?:-|–|—|to|~)\s*${NUMBER}\s*(?:mm)?`, 'i')
+const SINGLE = new RegExp(String.raw`${STAGE}[^\d\n]{0,30}?${NUMBER}\s*(?:mm)?\s*$`, 'i')
 const BRANDS = /thickness(?:es)?\s+(?:range\s+)?(?:for|of)\s+([^\n]+)/i
 const BRAND_FIRST = /^\s*([^\n]+?)\s+thickness\s+range\b/i
 

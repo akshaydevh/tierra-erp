@@ -35,6 +35,14 @@ describe('the "Thickness for …" target post', () => {
     expect(parseTarget('Thickness for US Mandate\nRM : 2.2 - 2.6 mm')).toEqual({ brands: 'US Mandate', rm: { min: 2.2, max: 2.6, mean: 2.4 }, fg: null })
   })
 
+  it('reads the one-line "Targeted RM thickness 1.6 mm" posts (Albin, 9 Dec 2026)', () => {
+    expect(parseTarget('Targeted RM thickness 1.6 mm')).toEqual({ brands: null, rm: { min: null, max: null, mean: 1.6 }, fg: null })
+    expect(parseTarget('Targeted FG thickness 1.3 mm')).toEqual({ brands: null, rm: null, fg: { min: null, max: null, mean: 1.3 } })
+    expect(parseTarget('*Targeted FG thickness 1.2 - 1.4 mm*')).toEqual({ brands: null, rm: null, fg: { min: 1.2, max: 1.4, mean: 1.3 } })
+    expect(parseTarget('Target RM thickness : 1.65mm')?.rm).toEqual({ min: null, max: null, mean: 1.65 })
+    expect(isThicknessCaption('Targeted RM thickness 1.6 mm')).toBe(false)
+  })
+
   it('skips the RM analysis post, captions and chatter', () => {
     const analysis = '*RM Analysis* (19/11/2026)\n\nRm wt = 221.8 g\nPeel wt = 86.26 g\nPeel thickness = 2.95 mm\nRM moisture = 60.36 %'
     expect(parseTarget(analysis)).toBeNull()
