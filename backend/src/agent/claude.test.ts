@@ -1,3 +1,4 @@
+import sharp from 'sharp'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { extractWithModel } from './extract'
 import {
@@ -210,7 +211,9 @@ describe('readers on Claude', () => {
     const answers = [
       reply([{ type: 'text', text: '{"kind":"packet","quality":"clear","brand":"Kappo","batchNo":"KCDY05IR26","batchNoDoubts":[]}' }]),
       reply([{ type: 'text', text: '```json\n{"verdict":"no_person","headwear":"not_visible","confidence":0.9,"reason":"Empty.","people_count":0,"head_box":null}\n```' }]),
-      reply([{ type: 'text', text: '{"readings":[{"photo":1,"caliper":true,"value":"1.71","unit":"mm","clear":true},{"photo":2,"caliper":true,"value":null,"unit":"mm","clear":false}]}' }]),
+      // one request per caliper photo (its four turns); the second is not a caliper, so it gets no second look
+      reply([{ type: 'text', text: '{"caliper":true,"upright":"B","value":"1.71","unit":"mm","clear":true}' }]),
+      reply([{ type: 'text', text: '{"caliper":false,"upright":null,"value":null,"unit":null,"clear":false}' }]),
       reply([{ type: 'text', text: '{"poNumber":null,"lines":[]}' }]),
     ]
     const sent: Sent[] = []
@@ -230,17 +233,20 @@ describe('readers on Claude', () => {
     }
     expect(await readPhoto(Buffer.from('jpeg'), 'image/jpeg', env)).toMatchObject({ kind: 'packet', brand: 'Kappo', batchNo: 'KCDY05IR26' })
     expect(await checkHairnet(Buffer.from('jpeg'), env)).toMatchObject({ verdict: 'no_person' })
-    const reads = await createCaliperReader(env)!([Buffer.from('a'), Buffer.from('b')])
-    expect(reads.map((read) => read.valueMm)).toEqual([1.71, null])
+    const jpeg = await sharp({ create: { width: 300, height: 400, channels: 3, background: '#808080' } }).jpeg().toBuffer()
+    const reads = await createCaliperReader(env)!([jpeg, jpeg])
+    // the two photos are read side by side, so either may get the first answer
+    expect(reads.map((read) => read.valueMm).sort()).toEqual([1.71, null])
     // PO text: an answer with no lines is not a purchase order
     await expect(extractWithModel('PURCHASE ORDER No. 4400000935 ...', { ...env, claudeModel: 'claude-sonnet-5-5' })).rejects.toThrow()
     expect(sent.every((row) => row.url.includes('/v1/messages'))).toBe(true)
-    expect(sent.map((row) => row.body.model)).toEqual(['claude-haiku-5-5', 'claude-haiku-5-5', 'claude-haiku-5-5', 'claude-sonnet-5-5'])
-    // the album goes as "Photo 1:", image, "Photo 2:", image
+    // calipers on Sonnet (CLAUDE_CALIPER_MODEL's default): Haiku misread tilted displays
+    expect(sent.map((row) => row.body.model)).toEqual(['claude-haiku-5-5', 'claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-sonnet-5-5', 'claude-sonnet-5-5'])
+    // each caliper photo goes as "A:", image, … "D:", image: four quarter turns
     expect(sent[2].body.messages[0].content.map((part: { type: string; text?: string }) => part.text ?? part.type)).toEqual([
-      '2 photos, in order.', 'Photo 1:', 'image', 'Photo 2:', 'image', 'Return only the JSON.',
+      'A:', 'image', 'B:', 'image', 'C:', 'image', 'D:', 'image', 'Return only the JSON.',
     ])
-    expect(sent[3].body).toMatchObject({ max_tokens: 16000, messages: [{ role: 'user', content: [{ type: 'text', text: 'PURCHASE ORDER No. 4400000935 ...' }] }] })
-    expect(sent[3].body.system).toContain('You read a customer purchase order')
+    expect(sent[4].body).toMatchObject({ max_tokens: 16000, messages: [{ role: 'user', content: [{ type: 'text', text: 'PURCHASE ORDER No. 4400000935 ...' }] }] })
+    expect(sent[4].body.system).toContain('You read a customer purchase order')
   })
 })

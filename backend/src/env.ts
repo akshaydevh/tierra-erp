@@ -47,14 +47,18 @@ export type Env = {
   claudeModel: string
   /** The agent's tool loop on Claude (CLAUDE_AGENT_MODEL, default claude-sonnet-5-5). */
   claudeAgentModel: string
-  /** Photos on Claude: packets, hairnet, thickness calipers (CLAUDE_VISION_MODEL, else CLAUDE_MODEL). */
+  /** Photos on Claude: packets, the hairnet check (CLAUDE_VISION_MODEL, else CLAUDE_MODEL). */
   claudeVisionModel: string
+  /** Thickness caliper photos on Claude (CLAUDE_CALIPER_MODEL, default claude-sonnet-5-5: Haiku misreads tilted displays). */
+  claudeCaliperModel: string
   /** Claude effort for the readers (CLAUDE_EFFORT, default low). */
   claudeEffort: ClaudeEffort
   /** Claude effort for the tool loop (CLAUDE_AGENT_EFFORT, default medium). */
   claudeAgentEffort: ClaudeEffort
   /** TypeSafe classifies unclear admin replies to a pending sales order. Empty: the OpenAI model does it. */
   typesafeApiKey: string
+  /** SubQ Snap reads every caliper photo first; the model reads the ones Snap is unsure of. Empty: the model reads them all. */
+  subqApiKey: string
   /** Shared key the factory reader sends with peeling weighments. Empty: /ingest/peeling answers 503. */
   peelingIngestKey: string
   production: boolean
@@ -145,9 +149,11 @@ export function loadEnv(): Env {
     claudeModel: process.env.CLAUDE_MODEL || 'claude-haiku-5-5',
     claudeAgentModel: process.env.CLAUDE_AGENT_MODEL || 'claude-sonnet-5-5',
     claudeVisionModel: process.env.CLAUDE_VISION_MODEL || process.env.CLAUDE_MODEL || 'claude-haiku-5-5',
+    claudeCaliperModel: process.env.CLAUDE_CALIPER_MODEL || 'claude-sonnet-5-5',
     claudeEffort: asClaudeEffort(process.env.CLAUDE_EFFORT, 'low'),
     claudeAgentEffort: asClaudeEffort(process.env.CLAUDE_AGENT_EFFORT, 'medium'),
     typesafeApiKey: process.env.TYPESAFE_API_KEY ?? '',
+    subqApiKey: process.env.SUBQ_API_KEY ?? '',
     peelingIngestKey: peelingKeyFrom(process.env.PEELING_INGEST_KEY),
     production,
     seedDemo: process.env.SEED_DEMO === '1',

@@ -12,13 +12,15 @@ import type { CaliperReader } from './reader'
 import { alertText, noCaptionText, reportText, type ReportInput } from './report'
 import { checkStats, needsAlert, MIN_READINGS } from './stats'
 import type { ThicknessCheck, ThicknessPost, ThicknessReading, ThicknessStore } from './store'
-import { captionStage, isThicknessCaption, parseTarget, stageWord } from './target'
+import { captionStage, isThicknessCaption, parseTarget, stageWord, type Stage } from './target'
 
 // Slice-thickness SD (agreed with JP 2026-12-01; Settings → WhatsApp groups):
 // - In a group with the thickness_watch process (Qc Dept by default), QC's "Thickness for …" post is saved as the
 //   day's target, and every photo (or thickness caption sent as text) is noted.
 // - Each post queues a burst job QUIET_MS later. The job of the sender's last post takes their recent posts as one
-//   burst. QC's caption decides RM or FG; the photos never overrule it (JP 2026-12-05: Jev called an RM album FG).
+//   burst and splits it into its WhatsApp albums: each album is its own check (2026-12-09: the RM and FG albums came
+//   40 s apart and were read as one RM album of 20). QC's caption decides RM or FG; the photos never overrule it
+//   (JP 2026-12-05: Jev called an RM album FG).
 //   Without RM or FG in the caption the burst is not read: when the caption is about thickness, or TypeSafe Jev sees
 //   caliper readings in two of the photos, the report groups and the group the photos came in (Qc Dept) are told the
 //   caption is missing; other photos are left alone. A thickness burst is read photo by photo by the vision model.
@@ -196,7 +198,53 @@ function pickCaption(posts: ThicknessPost[]): string | null {
   return captions.find((caption) => captionStage(caption)) ?? captions.find((caption) => isThicknessCaption(caption)) ?? captions[0] ?? null
 }
 
-/** The burst job: only the job of the sender's latest post runs the check. */
+/** The WhatsApp album a photo came in (its messageAssociation parent, type 1 = media album); null for a single photo. */
+export function albumOf(raw: unknown): string | null {
+  const message = record(record(raw)?.message)
+  const association = record(record(message?.messageContextInfo)?.messageAssociation)
+  if (!association) return null
+  const type = association.associationType
+  if (type !== undefined && type !== null && type !== 1 && type !== 'MEDIA_ALBUM') return null
+  const id = record(association.parentMessageKey)?.id
+  return typeof id === 'string' && id ? id : null
+}
+
+/**
+ * A burst as its albums, in the order sent. The photos of one WhatsApp album stay together; photos sent one by one stay
+ * together until an album comes between them or a caption names the other stage. A caption sent as its own text goes
+ * with the album before it, or with the next album when the one before already has a stage caption (or there is none).
+ */
+export function splitBurst(posts: ThicknessPost[]): ThicknessPost[][] {
+  type Album = { key: string; stage: Stage | null; posts: Array<{ post: ThicknessPost; at: number }> }
+  const albums: Album[] = []
+  const texts: Array<{ post: ThicknessPost; at: number; after: number }> = []
+  posts.forEach((post, at) => {
+    if (post.kind !== 'photo') {
+      texts.push({ post, at, after: albums.length - 1 })
+      return
+    }
+    const key = albumOf(post.raw) ?? 'single'
+    const stage = captionStage(post.caption)
+    const last = albums.at(-1)
+    if (last && last.key === key && !(stage && last.stage && stage !== last.stage)) {
+      last.posts.push({ post, at })
+      last.stage ??= stage
+    } else {
+      albums.push({ key, stage, posts: [{ post, at }] })
+    }
+  })
+  if (!albums.length) return posts.length ? [posts] : []
+  for (const { post, at, after } of texts) {
+    const stage = captionStage(post.caption)
+    const before = albums[after]
+    const album = before && !(stage && before.stage) ? before : (albums[after + 1] ?? before)
+    album.posts.push({ post, at })
+    album.stage ??= stage
+  }
+  return albums.map((album) => album.posts.sort((a, b) => a.at - b.at).map((item) => item.post))
+}
+
+/** The burst job: only the job of the sender's latest post runs, one check per album. */
 export async function processBurst(deps: AgentDeps, payload: BurstPayload): Promise<void> {
   const thickness = deps.thickness
   if (!thickness) return
@@ -208,7 +256,25 @@ export async function processBurst(deps: AgentDeps, payload: BurstPayload): Prom
   if (await thickness.store.getCheck(checkId)) return
   const posts = await thickness.store.claimPosts(groupJid, senderJid, new Date(latest.getTime() - WINDOW_MS), checkId)
   if (!posts.length) return
+  const albums = splitBurst(posts)
+  for (const [index, album] of albums.entries()) {
+    // the last album keeps the burst's id, so a finished burst never runs again; an earlier one is named for its last
+    // post and skipped when an earlier try of this job already checked it
+    const last = index === albums.length - 1
+    const albumCheckId = last ? checkId : `tc-${album[album.length - 1].messageId}`
+    if (!last && (await thickness.store.getCheck(albumCheckId))) continue
+    await processAlbum(deps, { groupJid, senderJid, checkId: albumCheckId, posts: album })
+  }
+}
 
+/** One album of a burst: its check, its readings and its report. */
+async function processAlbum(
+  deps: AgentDeps,
+  album: { groupJid: string; senderJid: string; checkId: string; posts: ThicknessPost[] },
+): Promise<void> {
+  const thickness = deps.thickness
+  if (!thickness) return
+  const { groupJid, senderJid, checkId, posts } = album
   const photos = posts.filter((post) => post.kind === 'photo')
   const caption = pickCaption(posts)
   const times = posts.map((post) => post.postedAt.getTime())
@@ -310,7 +376,7 @@ export async function processBurst(deps: AgentDeps, payload: BurstPayload): Prom
     const reading = readings[item.index]
     reading.valueMm = read?.valueMm ?? null
     reading.status = read?.valueMm != null ? 'read' : read?.caliper ? 'skipped' : 'not_caliper'
-    reading.note = read?.valueMm != null ? null : (read?.note ?? 'not read')
+    reading.note = read?.valueMm != null ? (read.source ?? null) : (read?.note ?? 'not read')
   })
   if (!readings.some((reading) => reading.status !== 'not_caliper' && reading.note !== 'could not be downloaded')) {
     // the reader found no caliper in any photo: not a thickness album after all

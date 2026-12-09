@@ -110,7 +110,7 @@ async function main() {
   }
   if (!worker) console.log('job worker is off (WORKER_ENABLED=0)')
   const server = serve({ fetch: app.fetch, port: env.port }, () => {
-    console.log(`tierra api listening on ${env.port} (${env.botMode} bot, ${usesClaude(env) ? `Claude: ${env.claudeAgentModel} / ${env.claudeVisionModel}` : 'OpenAI'})`)
+    console.log(`tierra api listening on ${env.port} (${env.botMode} bot, ${usesClaude(env) ? `Claude: ${env.claudeAgentModel} / ${env.claudeVisionModel}, calipers ${env.claudeCaliperModel}` : 'OpenAI'}${env.subqApiKey ? ', SubQ Snap reads calipers first' : ''})`)
   })
 
   let stopping = false

@@ -40,7 +40,10 @@ export type ThicknessReading = {
   messageId: string
   valueMm: number | null
   status: ReadingStatus
-  /** Why a photo was skipped (not clear, shown in inches, could not be downloaded ...). */
+  /**
+   * Why a photo was skipped (not clear, shown in inches, could not be downloaded ...); for a read photo, who read it
+   * ("Snap 0.86", or "claude-sonnet-5-5, Snap 1.62 at 0.41"), to check Snap's threshold against real albums later.
+   */
   note: string | null
   fileKey: string | null
 }

@@ -4,7 +4,8 @@
 //   { "albums": [ { "name": "...", "stage": "rm" | "fg" | "other", "caption": "RM Thickness" | null,
 //                   "photos": [ { "file": "x.jpg", "value": 1.71 } ] } ] }
 // For every album Jev says what the photos show (two photos + caption, as the bot sends them); for caliper albums the
-// vision model reads every photo. Prints each miss and the totals. Calls TypeSafe and OpenAI: costs a few cents.
+// caliper reader reads every photo (SubQ Snap first when SUBQ_API_KEY is set). Prints each miss and the totals.
+// Calls TypeSafe, Claude or OpenAI, and SubQ: costs a few cents.
 
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -37,13 +38,14 @@ async function main(): Promise<number> {
   const dir = argValue('--dir') ?? join(process.cwd(), '..', 'Reference', 'whatsapp-knowledge-graph', 'thickness-eval')
   const albums = z.object({ albums: z.array(albumSchema) }).parse(JSON.parse(readFileSync(join(dir, 'expected.json'), 'utf8'))).albums
   const blind = process.argv.includes('--no-caption')
-  console.log(`Thickness eval: ${albums.length} albums from ${dir}; vision model ${env.anthropicApiKey ? env.claudeVisionModel : env.openaiVisionModel}${blind ? '; captions withheld' : ''}\n`)
+  console.log(`Thickness eval: ${albums.length} albums from ${dir}; caliper model ${env.anthropicApiKey ? env.claudeCaliperModel : env.openaiVisionModel}${env.subqApiKey ? ', SubQ Snap first' : ''}${blind ? '; captions withheld' : ''}\n`)
 
   let jevRight = 0
   let jevAsked = 0
   let valuesRight = 0
   let valuesTotal = 0
   let unreadable = 0
+  let bySnap = 0
   for (const album of albums) {
     const photos = await Promise.all(album.photos.map(async (photo) => preparePhoto(readFileSync(join(dir, photo.file)))))
     const caption = blind ? null : album.caption
@@ -70,13 +72,15 @@ async function main(): Promise<number> {
         if (photo.value === undefined) return
         valuesTotal += 1
         const got = reads[index]?.valueMm ?? null
+        const by = reads[index]?.source ?? ''
+        if (by.startsWith('Snap ')) bySnap += 1
         if (got === null) {
           unreadable += 1
-          misses.push(`photo ${index + 1}: no value (${reads[index]?.note ?? 'missing'}), expected ${photo.value.toFixed(2)}`)
+          misses.push(`photo ${index + 1}: no value (${reads[index]?.note ?? 'missing'}), expected ${photo.value.toFixed(2)} [${by}]`)
         } else if (Math.abs(got - photo.value) < 0.0001) {
           valuesRight += 1
         } else {
-          misses.push(`photo ${index + 1}: read ${got.toFixed(2)}, expected ${photo.value.toFixed(2)}`)
+          misses.push(`photo ${index + 1}: read ${got.toFixed(2)}, expected ${photo.value.toFixed(2)} [${by}]`)
         }
       })
       lines.push(`Reader: ${album.photos.length - misses.length}/${album.photos.length} right (${Math.round(performance.now() - started)} ms)`)
@@ -85,7 +89,7 @@ async function main(): Promise<number> {
     console.log(`${album.name}\n  ${lines.join('\n  ')}\n`)
   }
   if (jevAsked) console.log(`Jev: ${jevRight}/${jevAsked} albums told right (unsure counts as a miss)`)
-  if (valuesTotal) console.log(`Reader: ${valuesRight}/${valuesTotal} values exact; ${unreadable} left out as unclear; ${valuesTotal - valuesRight - unreadable} wrong`)
+  if (valuesTotal) console.log(`Reader: ${valuesRight}/${valuesTotal} values exact; ${unreadable} left out as unclear; ${valuesTotal - valuesRight - unreadable} wrong; Snap read ${bySnap} alone`)
   return valuesTotal - valuesRight - unreadable > 0 ? 1 : 0
 }
 
