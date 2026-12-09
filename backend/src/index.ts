@@ -18,6 +18,7 @@ import { startWorker } from './jobs/worker'
 import { createBurstClassifier } from './thickness/classify'
 import { createCaliperReader } from './thickness/reader'
 import { PgProductionHourlyStore } from './hourly/store'
+import { PgAgentTurnStore } from './agent/turns'
 import { createReplyChecker } from './stops/reply-check'
 import { PgProductionStopStore } from './stops/store'
 import { PgThicknessStore } from './thickness/store'
@@ -98,6 +99,7 @@ async function main() {
     },
     productionStops: { store: new PgProductionStopStore(sql), checkReply: createReplyChecker(env) },
     productionHourly: new PgProductionHourlyStore(sql),
+    agentTurns: new PgAgentTurnStore(sql),
   }
   const app = createApp(deps)
   void pointWebhookHere(deps)

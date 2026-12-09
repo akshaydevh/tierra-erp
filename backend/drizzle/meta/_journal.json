@@ -211,6 +211,13 @@
       "when": 1793500000000,
       "tag": "0029_production_hourly_changes",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1793600000000,
+      "tag": "0030_agent_turns",
+      "breakpoints": true
     }
   ]
 }

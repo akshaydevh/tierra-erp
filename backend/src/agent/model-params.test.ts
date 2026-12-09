@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createChatModel, type LlmTool } from './llm'
+import { createChatModel, openaiUsage, type LlmTool } from './llm'
 import { asReasoningEffort, isReasoningModel, samplingParams, toolsNeedNoReasoning } from './model-params'
 
 const tool: LlmTool = { type: 'function', function: { name: 'find_item', description: 'Find an item', parameters: { type: 'object' } } }
@@ -56,6 +56,31 @@ describe('chat model request', () => {
 
   it('keeps the configured effort for Terra turns without tools', async () => {
     expect(await bodyFor('gpt-5.6-terra', [])).toMatchObject({ reasoning_effort: 'low' })
+  })
+
+  it('returns the token counts and the model OpenAI reports', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              model: 'gpt-5.6-terra-2026-11-01',
+              choices: [{ message: { content: 'ok' } }],
+              usage: { prompt_tokens: 900, completion_tokens: 20, prompt_tokens_details: { cached_tokens: 640 } },
+            }),
+          ),
+      ),
+    )
+    const chat = createChatModel({
+      openaiBaseUrl: 'https://api.example.test/v1',
+      openaiApiKey: 'key',
+      openaiAgentModel: 'gpt-5.6-terra',
+      openaiAgentReasoningEffort: 'low',
+    })
+    const response = await chat({ messages: [{ role: 'user', content: 'hi' }], tools: [], signal: AbortSignal.timeout(1000) })
+    expect(response).toMatchObject({ content: 'ok', usage: { input: 900, output: 20, cached: 640 }, model: 'gpt-5.6-terra-2026-11-01' })
+    expect(openaiUsage(undefined)).toBeUndefined()
   })
 
   it('keeps temperature 0.1 for gpt-4o-mini', async () => {

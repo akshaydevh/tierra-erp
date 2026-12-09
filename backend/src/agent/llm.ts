@@ -40,11 +40,24 @@ export type ChatRequest = {
   signal: AbortSignal
 }
 
+/** The tokens one model call used. input counts every prompt token, the cached ones included. */
+export type TokenUsage = { input: number; output: number; cached: number }
+
+export function addUsage(total: TokenUsage | null, more: TokenUsage | undefined): TokenUsage | null {
+  if (!more) return total
+  if (!total) return { ...more }
+  return { input: total.input + more.input, output: total.output + more.output, cached: total.cached + more.cached }
+}
+
 export type ChatResponse = {
   content: string | null
   toolCalls: LlmToolCall[]
   /** The reply as the provider sent it, for replaying in the same turn (Claude). */
   providerContent?: unknown
+  /** What the call cost in tokens, when the provider said. */
+  usage?: TokenUsage
+  /** The model that answered, as the provider named it. */
+  model?: string
 }
 
 export type ChatModel = (request: ChatRequest) => Promise<ChatResponse>
@@ -66,7 +79,15 @@ export type LlmEnv = {
 }
 
 type CompletionPayload = {
+  model?: string
   choices?: Array<{ message?: { content?: string | null; tool_calls?: LlmToolCall[] } }>
+  usage?: { prompt_tokens?: number; completion_tokens?: number; prompt_tokens_details?: { cached_tokens?: number } }
+}
+
+/** OpenAI's usage block; prompt_tokens already counts the cached ones. */
+export function openaiUsage(usage: CompletionPayload['usage']): TokenUsage | undefined {
+  if (!usage || typeof usage.prompt_tokens !== 'number') return undefined
+  return { input: usage.prompt_tokens, output: usage.completion_tokens ?? 0, cached: usage.prompt_tokens_details?.cached_tokens ?? 0 }
 }
 
 export function createChatModel(env: LlmEnv): ChatModel {
@@ -94,9 +115,12 @@ export function createChatModel(env: LlmEnv): ChatModel {
     const payload = (await response.json()) as CompletionPayload
     const message = payload.choices?.[0]?.message
     if (!message) throw new Error('The chat model returned no message')
+    const usage = openaiUsage(payload.usage)
     return {
       content: message.content?.trim() || null,
       toolCalls: (message.tool_calls ?? []).filter((call) => call.type === 'function'),
+      ...(usage ? { usage } : {}),
+      ...(payload.model ? { model: payload.model } : {}),
     }
   }
 }

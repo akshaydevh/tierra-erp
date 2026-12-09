@@ -11,6 +11,7 @@ import { runHourlyJob } from '../hourly/workflow'
 import { runProductionStopJob } from '../stops/workflow'
 import { runThicknessJob } from '../thickness/workflow'
 import { sapSyncWatch } from '../workflows/sap-sync'
+import { KEEP_TURNS_MS } from '../agent/turns'
 import type { ChatKind, IncomingMessage } from '../whatsapp/parse'
 
 export type WorkerOptions = {
@@ -145,6 +146,7 @@ export function startWorker(deps: AgentDeps, options: WorkerOptions = {}): Worke
     }),
     repeat('pruner', PRUNE_EVERY_MS, async () => {
       await deps.store.pruneJobs(new Date(deps.now().getTime() - KEEP_JOBS_MS))
+      await deps.agentTurns?.prune(new Date(deps.now().getTime() - KEEP_TURNS_MS))
       return false
     }),
     ...(options.sapSyncMs === 0

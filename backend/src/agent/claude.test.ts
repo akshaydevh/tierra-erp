@@ -4,6 +4,7 @@ import { extractWithModel } from './extract'
 import {
   claudeParams,
   claudeRead,
+  claudeUsage,
   ClaudeReadError,
   createClaudeChatModel,
   fromClaudeMessage,
@@ -178,6 +179,22 @@ describe('the tool loop on Claude', () => {
     expect(sent[1].body.tool_choice).toEqual({ type: 'none' })
     expect(sent[1].body.tools).toHaveLength(1)
     expect(second).toMatchObject({ content: '120 cartons free.', toolCalls: [] })
+    // each reply carries its token counts and the model that sent it, for the turn's record
+    expect(first).toMatchObject({ usage: { input: 10, output: 5, cached: 0 }, model: 'claude-test' })
+  })
+
+  it('counts the cached prompt as input, since Claude leaves it out of input_tokens', () => {
+    expect(claudeUsage({ input_tokens: 200, output_tokens: 30, cache_read_input_tokens: 5000, cache_creation_input_tokens: 800 } as never)).toEqual({
+      input: 6000,
+      output: 30,
+      cached: 5000,
+    })
+    expect(claudeUsage({ input_tokens: 200, output_tokens: 30, cache_read_input_tokens: null, cache_creation_input_tokens: null } as never)).toEqual({
+      input: 200,
+      output: 30,
+      cached: 0,
+    })
+    expect(claudeUsage(undefined)).toBeUndefined()
   })
 })
 

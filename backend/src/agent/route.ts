@@ -28,6 +28,7 @@ import { documentByKey, parseDocKey } from '../queries/documents'
 import type { LlmMessage } from './llm'
 import { runLoop, type LoopResult } from './loop'
 import { gateEffects } from './effect-gate'
+import { crashedTurn, loopTurn, recordTurn, type TurnBase } from './turns'
 import { chartParts, withoutCharts } from './charts'
 import { AGENT_REPLY, isDeskThread, postToDesk, sendBotText } from './outbox'
 import { freshPin } from './pins'
@@ -426,16 +427,40 @@ async function photoTurn(
   return replyWithAgent(deps, { message, speaker, audience, text, quotedText: message.quotedText?.trim() || null, photo }, message.text?.trim() ?? '')
 }
 
-/** The tool loop's answer, its allowed effects and files. gateText: the person's own words (a photo's caption). */
+/**
+ * The tool loop's answer, its allowed effects and files. gateText: the person's own words (a photo's caption).
+ * Every turn is recorded (agent/turns.ts) once its reply has gone, or when it crashes before there is one.
+ */
 async function replyWithAgent(deps: AgentDeps, input: AnswerInput, gateText: string = input.text): Promise<string> {
   const { message, speaker } = input
-  const result = await answerTurn(deps, input)
+  const desk = isDeskThread(message.remoteJid)
+  const base: TurnBase = {
+    messageId: message.id,
+    chatJid: message.remoteJid,
+    via: desk ? 'desk' : 'whatsapp',
+    audience: input.audience,
+    question: input.text,
+    at: deps.now(),
+  }
+  const started = performance.now()
+  let result: LoopResult
+  try {
+    result = await answerTurn(deps, input)
+  } catch (error) {
+    await recordTurn(deps.agentTurns, crashedTurn(base, error, Math.round(performance.now() - started)))
+    throw error
+  }
   // only what the person asked for in this message: text the model read can never record stock or finish a task
   const gated = gateEffects(result.effects, gateText, deps.now())
-  const problems = await runEffects(deps, gated.allowed, speaker, isDeskThread(message.remoteJid) ? 'desk' : 'whatsapp')
+  const problems = await runEffects(deps, gated.allowed, speaker, desk ? 'desk' : 'whatsapp')
   // charts reach the desk only (show_chart is not offered on WhatsApp)
-  const charts = isDeskThread(message.remoteJid) ? chartParts(gated.allowed, result.toolRuns) : []
-  const sent = await sendBotText(deps, message, [result.text, ...gated.refused, ...problems, ...charts].join('\n\n'), [], undefined, AGENT_REPLY)
-  await sendEffectFiles(deps, message, gated.allowed, speaker?.userId ?? null)
-  return sent
+  const charts = desk ? chartParts(gated.allowed, result.toolRuns) : []
+  const reply = [result.text, ...gated.refused, ...problems, ...charts].join('\n\n')
+  try {
+    const sent = await sendBotText(deps, message, reply, [], undefined, AGENT_REPLY)
+    await sendEffectFiles(deps, message, gated.allowed, speaker?.userId ?? null)
+    return sent
+  } finally {
+    await recordTurn(deps.agentTurns, loopTurn(base, result, gated, ensureTierraPrefix(reply)))
+  }
 }

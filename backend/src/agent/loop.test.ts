@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest'
 import { MemoryStore } from '../db/memory'
 import { FakeModel, callTool, say, useTools } from '../test/fake-llm'
 import type { AgentDeps } from './deps'
-import { COULD_NOT_FINISH, MAX_ROUNDS, runLoop } from './loop'
+import { LlmUnavailableError } from './llm'
+import { COULD_NOT_FINISH, MAX_ROUNDS, NOT_CONFIGURED, runLoop } from './loop'
 import type { Audience } from './scope'
 import { CATALOGUE, RESULT_LIMIT, capResult, forChannel, toolsFor } from './tools'
 import { defineTool, type ToolContext } from './tools/types'
@@ -149,14 +150,52 @@ describe('the tool loop', () => {
     const started = Date.now()
     const result = await loop(llm, { budgetMs: 50 })
     expect(Date.now() - started).toBeLessThan(2_000)
-    expect(result).toMatchObject({ status: 'failed', text: COULD_NOT_FINISH, effects: [] })
+    expect(result).toMatchObject({ status: 'failed', text: COULD_NOT_FINISH, effects: [], reason: 'ran out of time after 0.05 s in round 2' })
   })
 
   it('gives the fallback line when the model fails or says nothing', async () => {
     const failing = new FakeModel()
     failing.error = new Error('500 from the model')
-    expect(await loop(failing)).toMatchObject({ status: 'failed', text: COULD_NOT_FINISH })
-    expect(await loop(new FakeModel().script(say('  ')))).toMatchObject({ status: 'failed', text: COULD_NOT_FINISH })
+    expect(await loop(failing)).toMatchObject({ status: 'failed', text: COULD_NOT_FINISH, reason: 'error in round 1: 500 from the model' })
+    expect(await loop(new FakeModel().script(say('  ')))).toMatchObject({
+      status: 'failed',
+      text: COULD_NOT_FINISH,
+      reason: 'the model gave an empty answer',
+    })
+    const unconfigured = new FakeModel()
+    unconfigured.error = new LlmUnavailableError()
+    expect(await loop(unconfigured)).toMatchObject({ status: 'unavailable', text: NOT_CONFIGURED, reason: 'no chat model is configured' })
+  })
+
+  it('adds up the tokens of every round, times the model and the tools, and names the model', async () => {
+    const slow = defineTool({
+      name: 'slow_rows',
+      description: 'Takes a while',
+      scope: 'internal',
+      args: z.object({}),
+      async run() {
+        await new Promise((resolve) => setTimeout(resolve, 30))
+        return { total: 0 }
+      },
+    })
+    const llm = new FakeModel().script(
+      { ...useTools(callTool('slow_rows')), usage: { input: 1200, output: 40, cached: 1000 }, model: 'claude-sonnet-5-5' },
+      { ...say('Nothing open.'), usage: { input: 1500, output: 12, cached: 1100 }, model: 'claude-sonnet-5-5' },
+    )
+    const result = await loop(llm, { tools: [slow], history: [{ role: 'user', content: 'earlier' }, { role: 'assistant', content: 'Tierra AI: hi' }] })
+    expect(result).toMatchObject({
+      status: 'answered',
+      reason: null,
+      usage: { input: 2700, output: 52, cached: 2100 },
+      model: 'claude-sonnet-5-5',
+      history: 2,
+    })
+    expect(result.toolRuns).toEqual([expect.objectContaining({ name: 'slow_rows', ok: true })])
+    expect(result.toolRuns[0]!.ms).toBeGreaterThanOrEqual(25)
+    expect(result.toolMs).toBeGreaterThanOrEqual(25)
+    expect(result.durationMs).toBeGreaterThanOrEqual(result.toolMs + result.modelMs - 1)
+    // a provider that reports nothing leaves the counts empty rather than zero
+    expect((await loop(new FakeModel().script(say('ok')))).usage).toBeNull()
   })
 
   it('hands over queued side effects only for an answered turn', async () => {

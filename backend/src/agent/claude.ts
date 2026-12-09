@@ -1,5 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk'
-import { LlmUnavailableError, type ChatModel, type ChatResponse, type LlmMessage, type LlmTool, type LlmToolCall } from './llm'
+import { LlmUnavailableError, type ChatModel, type ChatResponse, type LlmMessage, type LlmTool, type LlmToolCall, type TokenUsage } from './llm'
 
 // Claude (Anthropic) behind the bot when ANTHROPIC_API_KEY is set (JP, 2026-12-01): the agent's tool loop
 // (CLAUDE_AGENT_MODEL), the photo readers (CLAUDE_VISION_MODEL: packets, hairnet, thickness calipers) and the PO
@@ -128,8 +128,17 @@ export function toClaudeMessages(messages: LlmMessage[]): { system: string; mess
   return { system: system.join('\n\n'), messages: out, hasToolUse }
 }
 
+/** Claude's usage block. Its input_tokens leaves out the cached prompt, so the reads and writes are added back. */
+export function claudeUsage(usage: Anthropic.Usage | undefined): TokenUsage | undefined {
+  if (!usage) return undefined
+  const read = usage.cache_read_input_tokens ?? 0
+  return { input: usage.input_tokens + read + (usage.cache_creation_input_tokens ?? 0), output: usage.output_tokens, cached: read }
+}
+
 /** Claude's reply in the shape the loop reads. */
-export function fromClaudeMessage(message: Pick<Anthropic.Message, 'content' | 'stop_reason'>): ChatResponse {
+export function fromClaudeMessage(
+  message: Pick<Anthropic.Message, 'content' | 'stop_reason'> & Partial<Pick<Anthropic.Message, 'usage' | 'model'>>,
+): ChatResponse {
   if (message.stop_reason === 'refusal') throw new Error('The chat model declined to answer this turn')
   const text = message.content
     .filter((block): block is Anthropic.TextBlock => block.type === 'text')
@@ -139,7 +148,14 @@ export function fromClaudeMessage(message: Pick<Anthropic.Message, 'content' | '
   const toolCalls: LlmToolCall[] = message.content
     .filter((block): block is Anthropic.ToolUseBlock => block.type === 'tool_use')
     .map((block) => ({ id: block.id, type: 'function', function: { name: block.name, arguments: JSON.stringify(block.input ?? {}) } }))
-  return { content: text || null, toolCalls, providerContent: message.content }
+  const usage = claudeUsage(message.usage)
+  return {
+    content: text || null,
+    toolCalls,
+    providerContent: message.content,
+    ...(usage ? { usage } : {}),
+    ...(message.model ? { model: message.model } : {}),
+  }
 }
 
 /** The agent's chat model on Claude. */

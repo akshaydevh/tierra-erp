@@ -11,6 +11,7 @@ import type { ApprovalIntentClassifier } from './approval-intent'
 import type { CallClassifier, ProceedClassifier } from './classifiers'
 import type { ChatModel } from './llm'
 import type { PhotoRead } from './packet-reader'
+import type { AgentTurnStore } from './turns'
 import type { ThicknessDeps } from '../thickness/workflow'
 import type { ProductionHourlyStore } from '../hourly/store'
 import type { ProductionStopDeps } from '../stops/workflow'
@@ -44,6 +45,8 @@ export type AgentDeps = {
   erpnext?: Erpnext | null
   /** The tool loop's time budget; 40 s unless a test shortens it. */
   agentBudgetMs?: number
+  /** Where each tool-loop turn is kept for reading back (agent/turns.ts). Absent: turns are not recorded. */
+  agentTurns?: AgentTurnStore | null
   /** Slice-thickness SD from the QC group's caliper photos (thickness/workflow.ts). Absent: QC posts are not read. */
   thickness?: ThicknessDeps | null
   /** Production incidents posted in a group with the production_stops process (stops/workflow.ts). Absent: not logged. */

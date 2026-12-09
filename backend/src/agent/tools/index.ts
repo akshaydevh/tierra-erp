@@ -153,7 +153,14 @@ export function capResult(value: unknown, limit = RESULT_LIMIT): string {
   return fallback.length <= limit ? fallback : JSON.stringify({ truncated: true, message: TOO_LARGE })
 }
 
-export type ToolRun = { name: string; args: unknown; result: string; ok: boolean }
+export type ToolRun = {
+  name: string
+  args: unknown
+  result: string
+  ok: boolean
+  /** How long it ran; the loop sets it. */
+  ms?: number
+}
 
 /**
  * Runs one tool call from the model. A tool outside the audience's set, bad arguments or a failing query come back

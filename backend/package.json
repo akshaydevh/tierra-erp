@@ -14,7 +14,8 @@
     "eval": "tsx src/scripts/eval.ts",
     "thickness-eval": "tsx src/scripts/thickness-eval.ts",
     "stops-eval": "tsx src/scripts/stops-eval.ts",
-    "try-tools": "tsx src/scripts/try-tools.ts"
+    "try-tools": "tsx src/scripts/try-tools.ts",
+    "turns": "tsx src/scripts/turns.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.15.0",
