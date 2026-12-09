@@ -126,6 +126,30 @@ export async function noteThicknessPost(deps: AgentDeps, message: IncomingMessag
   }
 }
 
+/**
+ * Saves as targets the target posts that were noted as album captions before the parser knew their format: on
+ * 2026-12-09 "Targeted RM thickness 1.6 mm" came in that morning, and later albums fell back to the 8 Dec target. Run at
+ * start-up over the last few days; a target already saved is skipped. Returns how many were saved.
+ */
+export async function recoverTargets(store: ThicknessStore, since: Date): Promise<number> {
+  let saved = 0
+  for (const post of await store.captionsSince(since)) {
+    const target = parseTarget(post.caption)
+    if (!target) continue
+    const isNew = await store.saveTarget({
+      ...target,
+      id: post.messageId,
+      groupJid: post.groupJid,
+      senderJid: post.senderJid,
+      postedAt: post.postedAt,
+      istDate: istToday(post.postedAt),
+      rawText: post.caption ?? '',
+    })
+    if (isNew) saved += 1
+  }
+  return saved
+}
+
 /** The groups that get thickness reports: saved with the thickness_report process (there is no default). */
 async function reportGroups(deps: AgentDeps): Promise<string[]> {
   return (await deps.store.listWaGroups()).filter((group) => hasProcess(group, 'thickness_report')).map((group) => group.jid)

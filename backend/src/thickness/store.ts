@@ -83,6 +83,8 @@ export interface ThicknessStore {
   targetFor(stage: Stage, at: Date): Promise<SavedTarget | null>
   /** False when the message was saved before (a webhook sent twice). */
   savePost(post: ThicknessPost): Promise<boolean>
+  /** Text posts noted as album captions since `since`, oldest first. */
+  captionsSince(since: Date): Promise<ThicknessPost[]>
   /** When the sender's newest post in the group arrived. */
   latestReceivedAt(groupJid: string, senderJid: string): Promise<Date | null>
   /**
@@ -215,6 +217,12 @@ export class PgThicknessStore implements ThicknessStore {
     return row?.at ? new Date(row.at) : null
   }
 
+  async captionsSince(since: Date): Promise<ThicknessPost[]> {
+    const rows = await this.sql<PostRow[]>`
+      select * from thickness_posts where kind = 'caption' and posted_at >= ${iso(since)}::timestamptz order by posted_at`
+    return rows.map(postFromRow)
+  }
+
   async claimPosts(groupJid: string, senderJid: string, since: Date, checkId: string): Promise<ThicknessPost[]> {
     const rows = await this.sql<PostRow[]>`
       update thickness_posts set check_id = ${checkId}
@@ -337,6 +345,13 @@ export class MemoryThicknessStore implements ThicknessStore {
       .filter((post) => post.groupJid === groupJid && post.senderJid === senderJid)
       .map((post) => post.receivedAt.getTime())
     return times.length ? new Date(Math.max(...times)) : null
+  }
+
+  async captionsSince(since: Date): Promise<ThicknessPost[]> {
+    return [...this.posts.values()]
+      .filter((post) => post.kind === 'caption' && post.postedAt.getTime() >= since.getTime())
+      .sort((a, b) => a.postedAt.getTime() - b.postedAt.getTime())
+      .map((post) => structuredClone(post))
   }
 
   async claimPosts(groupJid: string, senderJid: string, since: Date, checkId: string): Promise<ThicknessPost[]> {

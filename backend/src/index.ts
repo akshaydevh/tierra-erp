@@ -21,6 +21,7 @@ import { PgProductionHourlyStore } from './hourly/store'
 import { createReplyChecker } from './stops/reply-check'
 import { PgProductionStopStore } from './stops/store'
 import { PgThicknessStore } from './thickness/store'
+import { recoverTargets } from './thickness/workflow'
 import { requeueTaskNotices } from './tasks/notify'
 import { HttpEvolution } from './whatsapp/evolution'
 import { createFileStore, fileStoreWarning } from './files/store'
@@ -59,6 +60,7 @@ async function main() {
   const fileWarning = fileStoreWarning(files, env.production)
   if (fileWarning) console.warn(`\n${'!'.repeat(100)}\n${fileWarning}\n${'!'.repeat(100)}\n`)
   const pdfClassifier = createPdfClassifier(env)
+  const thicknessStore = new PgThicknessStore(sql)
   const deps: AppDeps = {
     store,
     evolution: new HttpEvolution(env),
@@ -90,7 +92,7 @@ async function main() {
       ? { model: visionModelName(env) as string, checkHairnet: (image, signal) => checkHairnet(image, env, signal) }
       : null,
     thickness: {
-      store: new PgThicknessStore(sql),
+      store: thicknessStore,
       classify: createBurstClassifier(env),
       readCaliper: createCaliperReader(env),
     },
@@ -99,6 +101,9 @@ async function main() {
   }
   const app = createApp(deps)
   void pointWebhookHere(deps)
+  void recoverTargets(thicknessStore, new Date(Date.now() - 3 * 24 * 60 * 60 * 1000))
+    .then((saved) => saved && console.log(`thickness: saved ${saved} target post(s) noted earlier as captions`))
+    .catch((error: unknown) => console.error('Could not recover thickness target posts', error))
   const worker = env.workerEnabled ? startWorker(deps) : null
   if (worker) {
     void requeueTaskNotices(deps).catch((error: unknown) => console.error('Could not queue missed task notices', error))

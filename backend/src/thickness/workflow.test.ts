@@ -9,7 +9,7 @@ import type { IncomingMessage } from '../whatsapp/parse'
 import type { BurstClassifier } from './classify'
 import type { CaliperRead, CaliperReader } from './reader'
 import { MemoryThicknessStore } from './store'
-import { noteThicknessPost } from './workflow'
+import { noteThicknessPost, recoverTargets } from './workflow'
 
 const QC = '120363000000002@g.us'
 const REPORT = '120363000000009@g.us'
@@ -162,6 +162,20 @@ describe('slice-thickness SD from the QC group', () => {
     const report = ctx.sent.find((row) => row.number === REPORT)?.text ?? ''
     expect(report).toContain('*RM Thickness*\n11:01 AM · Anjali Suresh\n🎯 Target: 1.60 mm\nReadings (10)')
     expect([...ctx.thickness.checks.values()][0]).toMatchObject({ status: 'reported', target: { min: null, max: null, mean: 1.6 }, caption: 'RM thickness' })
+  })
+
+  it('saves at start-up the target posts noted earlier as captions, so later albums use them (9 Dec 2026)', async () => {
+    const ctx = await setup()
+    await noteThicknessPost(ctx.deps, post(TARGET_POST, { kind: 'text', at: new Date('2026-11-30T09:00:00+05:30') }))
+    // the morning's target, noted as a caption before the parser knew the one-line format, and an album caption
+    const noted = { groupJid: QC, senderJid: ANJALI, senderName: 'Albin', receivedAt: T0, kind: 'caption' as const, raw: null, checkId: 'tc-old' }
+    await ctx.thickness.savePost({ ...noted, messageId: 'old-target', postedAt: new Date(T0.getTime() - 30 * 60_000), caption: 'Targeted RM thickness 1.6 mm' })
+    await ctx.thickness.savePost({ ...noted, messageId: 'old-caption', postedAt: new Date(T0.getTime() - 31 * 60_000), caption: 'RM thickness' })
+    expect(await recoverTargets(ctx.thickness, new Date(T0.getTime() - 24 * 60 * 60_000))).toBe(1)
+    expect(await recoverTargets(ctx.thickness, new Date(T0.getTime() - 24 * 60 * 60_000))).toBe(0)
+    await album(ctx, 10, 'RM thickness')
+    await settle(ctx)
+    expect(ctx.sent.find((row) => row.number === REPORT)?.text).toContain('*RM Thickness*\n11:01 AM · Anjali Suresh\n🎯 Target: 1.60 mm\nReadings (10)')
   })
 
   it('shows yesterday\'s target labelled without alerting, and ignores an older one', async () => {

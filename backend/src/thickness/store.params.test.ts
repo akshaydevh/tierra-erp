@@ -83,6 +83,7 @@ describe('the Postgres thickness store parameters', () => {
     await store.targetFor('rm', at)
     await store.savePost(post)
     await store.savePost({ ...post, messageId: 'c1', kind: 'caption', caption: 'RM thickness', raw: null })
+    await store.captionsSince(at)
     await store.claimPosts('qc@g.us', 'anjali@s.whatsapp.net', at, 'tc-p1')
     await store.saveCheck(check)
     expectPlain(params)

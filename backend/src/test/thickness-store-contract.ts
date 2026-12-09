@@ -46,6 +46,8 @@ export async function thicknessStoreContract(store: ThicknessStore, expect: Expe
   expect(await store.savePost(post('p1', 1))).toBe(false)
   await store.savePost(post('c1', 3, { kind: 'caption', caption: 'RM Thickness', raw: null }))
   await store.savePost(post('v1', 3, { senderJid: VISHNU }))
+  expect((await store.captionsSince(at(0))).map((row) => row.messageId)).toEqual(['c1'])
+  expect(await store.captionsSince(at(4))).toEqual([])
   expect(await store.latestReceivedAt(QC, ANJALI)).toEqual(at(3))
   expect(await store.latestReceivedAt(QC, 'nobody@s.whatsapp.net')).toBeNull()
 
